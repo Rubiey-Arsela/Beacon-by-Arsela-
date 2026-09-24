@@ -1,34 +1,42 @@
 /* ============================================================
-   Arsela Resources — Design System Tokens (v2)
-   For Coplanistra (Budgeting App)
-   Refinements: semantic colours w/ meaning, WCAG-AA contrast,
-   tokenised type scale, tabular figures, focus rings.
+   Arsela Resources — Design System Tokens (v3, "Aurora Fintech")
+   For ApexFin (Budgeting App)
+   2026-09-24 visual refresh: same core Arsela brand colours
+   (navy + electric blue + teal, taken from the Arsela Resources
+   logo mark), pushed into a richer, more premium fintech identity —
+   deeper navy-to-teal brand gradient used consistently across the
+   sidebar/buttons/hero surfaces, softer/larger radii, more layered
+   depth via shadows, and a glowing accent used for active states.
+   Semantic colours, WCAG-AA contrast, tokenised type scale, tabular
+   figures and focus rings are all preserved from v2.
    ============================================================ */
 
 :root {
-  /* ---- Brand ---- */
-  --arsela-navy:      #001F3D;   /* AA on white ✓ */
+  /* ---- Brand (Arsela Resources core palette) ---- */
+  --arsela-navy:      #001F3D;   /* AA on white ✓ — from the Arsela wordmark */
   --arsela-navy-700:  #0B2A4D;
   --arsela-navy-600:  #14375E;
   --arsela-blue:      #1343CB;   /* AA on white ✓ */
   --arsela-blue-600:  #2657DB;
   --arsela-blue-50:   #EEF3FF;
 
-  /* Teal — brand accent. Fails AA for small text on white, so
+  /* Teal — brand accent, lifted straight from the Arsela icon mark.
+     Fails AA for small text on white, so
      - use --teal-brand for chart fills, icons ≥ 20px, large text ≥ 18px
      - use --teal-text for any small text (darker, AA-compliant) */
   --teal-brand:       #00A896;   /* accent / chart fill */
+  --teal-bright:      #12D6BE;   /* new — glow/highlight accent, active states */
   --teal-text:        #007A6E;   /* AA-safe small text */
   --arsela-teal:      var(--teal-brand);   /* alias */
   --arsela-teal-600:  var(--teal-text);
   --arsela-teal-50:   #E6F7F4;
 
-  /* ---- Neutrals ---- */
-  --arsela-bg:            #F4F6F8;
+  /* ---- Neutrals (slightly warmer/softer than v2) ---- */
+  --arsela-bg:            #F3F5F9;
   --arsela-card:          #FFFFFF;
-  --arsela-surface-alt:   #FAFBFD;
-  --arsela-border:        #E2E6F0;
-  --arsela-border-strong: #CED4E0;
+  --arsela-surface-alt:   #F9FAFD;
+  --arsela-border:        #E4E8F1;
+  --arsela-border-strong: #CBD2E1;
   --arsela-text:          #001F3D;
   --arsela-text-muted:    #5B6B82;
   --arsela-text-subtle:   #8492A6;
@@ -62,16 +70,21 @@
   --arsela-danger-50:    var(--danger-50);
 
   /* ---- Effects ---- */
-  --arsela-shadow-card:     0 1px 2px rgba(0,31,61,0.04), 0 1px 3px rgba(0,31,61,0.03);
-  --arsela-shadow-hover:    0 4px 12px rgba(0,31,61,0.08);
-  --arsela-shadow-elevated: 0 12px 32px rgba(0,31,61,0.10);
+  --arsela-shadow-card:     0 1px 2px rgba(0,31,61,0.05), 0 2px 6px rgba(0,31,61,0.04);
+  --arsela-shadow-hover:    0 6px 18px rgba(0,31,61,0.10);
+  --arsela-shadow-elevated: 0 16px 40px rgba(0,31,61,0.14);
+  /* Signature Arsela brand gradient — navy through blue to teal, the
+     unifying visual thread across sidebar, buttons, hero surfaces and
+     the login panel in this refresh. */
   --arsela-gradient-brand:   linear-gradient(135deg, #1343CB 0%, #001F3D 100%);
   --arsela-gradient-teal:    linear-gradient(135deg, #1343CB 0%, #00A896 100%);
-  --arsela-gradient-sidebar: linear-gradient(180deg, #001F3D 0%, #001126 100%);
+  --arsela-gradient-aurora:  linear-gradient(135deg, #001F3D 0%, #0B2A6E 45%, #0E6FA8 75%, #00A896 100%);
+  --arsela-gradient-sidebar: linear-gradient(165deg, #041B33 0%, #06213E 45%, #001126 100%);
   --arsela-gradient-ai:      linear-gradient(135deg, #14375E 0%, #007A6E 100%);
+  --glow-teal:               0 0 0 1px rgba(18,214,190,0.35), 0 4px 16px rgba(18,214,190,0.25);
 
-  /* ---- Radii ---- */
-  --r-xs: 4px;  --r-sm: 6px;  --r-md: 8px;  --r-lg: 12px;  --r-xl: 16px;  --r-2xl: 20px;  --r-full: 999px;
+  /* ---- Radii (rounder, more premium feel) ---- */
+  --r-xs: 5px;  --r-sm: 7px;  --r-md: 10px;  --r-lg: 14px;  --r-xl: 18px;  --r-2xl: 24px;  --r-full: 999px;
 
   /* ---- Type scale (tokenised: 12/14/16/20/24/32) ---- */
   --fs-xs:   12px;   --lh-xs:   1.5;

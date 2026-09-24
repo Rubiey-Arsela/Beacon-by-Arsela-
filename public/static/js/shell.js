@@ -63,23 +63,27 @@
   const SidebarItem = ({ icon, label, active, badge, onClick }) => (
     <div onClick={onClick} style={{
       display: 'flex', alignItems: 'center', gap: 12,
-      padding: '10px 12px', margin: '2px 10px', borderRadius: 8,
-      background: active ? 'linear-gradient(90deg, rgba(19,67,203,0.35), rgba(19,67,203,0.15))' : 'transparent',
-      borderLeft: active ? '3px solid #00A896' : '3px solid transparent',
-      paddingLeft: active ? 9 : 12,
-      color: active ? '#fff' : 'rgba(255,255,255,0.72)',
+      padding: '10px 12px', margin: '2px 10px', borderRadius: 10,
+      background: active ? 'linear-gradient(90deg, rgba(18,214,190,0.22), rgba(19,67,203,0.28))' : 'transparent',
+      boxShadow: active ? 'inset 0 0 0 1px rgba(18,214,190,0.30), 0 4px 14px rgba(0,0,0,0.18)' : 'none',
+      color: active ? '#fff' : 'rgba(255,255,255,0.68)',
       fontSize: 13.5, fontWeight: active ? 600 : 500,
-      cursor: 'pointer', transition: 'background .12s, color .12s',
+      cursor: 'pointer', transition: 'background .15s, color .15s, box-shadow .15s',
     }}
-      onMouseEnter={(e) => { if (!active) e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
+      onMouseEnter={(e) => { if (!active) e.currentTarget.style.background = 'rgba(255,255,255,0.06)'; }}
       onMouseLeave={(e) => { if (!active) e.currentTarget.style.background = 'transparent'; }}
     >
-      <span style={{ color: active ? '#8FB8FF' : 'rgba(255,255,255,0.6)' }}>{icon}</span>
+      <span style={{
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        width: 20, height: 20, flexShrink: 0,
+        color: active ? '#12D6BE' : 'rgba(255,255,255,0.55)',
+        filter: active ? 'drop-shadow(0 0 4px rgba(18,214,190,0.55))' : 'none',
+      }}>{icon}</span>
       <span style={{ flex: 1 }}>{label}</span>
       {badge != null && badge !== 0 && (
         <span style={{
-          background: 'var(--arsela-teal)', color: '#001F3D',
-          fontSize: 10, fontWeight: 700, padding: '2px 7px', borderRadius: 999,
+          background: 'linear-gradient(135deg, #12D6BE, #00A896)', color: '#001F3D',
+          fontSize: 10, fontWeight: 800, padding: '2px 7px', borderRadius: 999,
         }}>{badge}</span>
       )}
     </div>
@@ -189,8 +193,9 @@
             cursor: 'pointer', fontFamily: 'inherit', color: 'inherit',
           }} aria-label="Switch organisation" onClick={() => window.Store.toast('Arsela Resources is your only workspace', 'info')}>
             <div style={{
-              width: 26, height: 26, borderRadius: 6,
-              background: 'linear-gradient(135deg, #00A896, #14B8A6)',
+              width: 28, height: 28, borderRadius: 8,
+              background: 'linear-gradient(135deg, #12D6BE, #00A896)',
+              boxShadow: '0 2px 8px rgba(18,214,190,0.35)',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               fontSize: 11, fontWeight: 800, color: '#001F3D', flexShrink: 0,
             }}>AR</div>
@@ -213,14 +218,18 @@
             <div style={{ marginTop: 20 }}>
               <div onClick={toggleMore} role="button" aria-expanded={moreOpen} style={{
                 display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '0 22px 8px', cursor: 'pointer', userSelect: 'none',
-              }}>
+                padding: '6px 22px 8px', margin: '0 10px', borderRadius: 8,
+                cursor: 'pointer', userSelect: 'none', transition: 'background .12s',
+              }}
+                onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(255,255,255,0.05)'; }}
+                onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
+              >
                 <span style={{
                   fontSize: 10.5, fontWeight: 700, letterSpacing: 1.6,
-                  color: 'rgba(255,255,255,0.35)', textTransform: 'uppercase',
+                  color: 'rgba(255,255,255,0.4)', textTransform: 'uppercase',
                 }}>More tools</span>
                 <IconChevronDown size={13} style={{
-                  color: 'rgba(255,255,255,0.4)',
+                  color: 'rgba(18,214,190,0.7)',
                   transform: moreOpen ? 'rotate(180deg)' : 'rotate(0deg)',
                   transition: 'transform .15s',
                 }}/>

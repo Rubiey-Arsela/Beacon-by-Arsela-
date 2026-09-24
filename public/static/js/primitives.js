@@ -7,8 +7,12 @@ const arsCard = ({ children, style, className = '', padded = true, onClick, id, 
     borderRadius: 'var(--r-lg)',
     boxShadow: 'var(--arsela-shadow-card)',
     padding: padded ? 20 : 0,
+    transition: onClick ? 'box-shadow .15s, transform .15s' : undefined,
     ...style
-  }}>{children}</div>
+  }}
+    onMouseEnter={onClick ? (e) => { e.currentTarget.style.boxShadow = 'var(--arsela-shadow-hover)'; } : undefined}
+    onMouseLeave={onClick ? (e) => { e.currentTarget.style.boxShadow = style && style.boxShadow ? style.boxShadow : 'var(--arsela-shadow-card)'; } : undefined}
+  >{children}</div>
 );
 const ArsCard = arsCard;
 
@@ -20,10 +24,10 @@ const ArsButton = ({ children, variant = 'primary', size = 'md', icon, iconRight
   };
   const variants = {
     primary: {
-      background: 'linear-gradient(180deg, #1E52DA 0%, #1343CB 100%)',
+      background: 'linear-gradient(135deg, #1E52DA 0%, #1343CB 55%, #0A2E8F 100%)',
       color: '#fff',
       border: '1px solid #0F38B0',
-      boxShadow: '0 1px 0 rgba(255,255,255,0.15) inset, 0 1px 2px rgba(19,67,203,0.25)',
+      boxShadow: '0 1px 0 rgba(255,255,255,0.18) inset, 0 2px 8px rgba(19,67,203,0.30)',
     },
     secondary: {
       background: '#fff',
@@ -33,11 +37,12 @@ const ArsButton = ({ children, variant = 'primary', size = 'md', icon, iconRight
     },
     ghost: { background: 'transparent', color: 'var(--arsela-navy)', border: '1px solid transparent' },
     teal: {
-      background: 'linear-gradient(180deg, #00B8A5 0%, #00A896 100%)',
-      color: '#fff',
+      background: 'linear-gradient(135deg, #12D6BE 0%, #00A896 100%)',
+      color: '#001F3D',
       border: '1px solid #008E7D',
+      boxShadow: '0 2px 8px rgba(18,214,190,0.30)',
     },
-    navy: { background: 'var(--arsela-navy)', color: '#fff', border: '1px solid var(--arsela-navy)' },
+    navy: { background: 'linear-gradient(135deg, #0B2A4D, #001F3D)', color: '#fff', border: '1px solid var(--arsela-navy)' },
     danger: { background: '#fff', color: 'var(--arsela-danger)', border: '1px solid #F5C2C2' },
   };
   return (
@@ -45,9 +50,12 @@ const ArsButton = ({ children, variant = 'primary', size = 'md', icon, iconRight
       display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
       fontFamily: 'inherit', fontWeight: 600, borderRadius: 'var(--r-md)',
       cursor: disabled ? 'not-allowed' : 'pointer', whiteSpace: 'nowrap', width: full ? '100%' : 'auto',
-      opacity: disabled ? 0.6 : 1,
+      opacity: disabled ? 0.6 : 1, transition: 'transform .1s, box-shadow .15s, filter .15s',
       ...sizes[size], ...variants[variant], ...style,
-    }}>
+    }}
+      onMouseEnter={disabled ? undefined : (e) => { e.currentTarget.style.filter = 'brightness(1.06)'; }}
+      onMouseLeave={disabled ? undefined : (e) => { e.currentTarget.style.filter = 'none'; }}
+    >
       {icon}{children && <span>{children}</span>}{iconRight}
     </button>
   );
@@ -130,8 +138,8 @@ const ArsProgress = ({ value = 0, tone = 'blue', height = 6, showValue = false, 
 const ArsAvatar = ({ name, size = 32, tone = 'blue' }) => {
   const bg = {
     blue: 'linear-gradient(135deg, #1343CB, #2657DB)',
-    teal: 'linear-gradient(135deg, #00A896, #14B8A6)',
-    navy: 'linear-gradient(135deg, #001F3D, #0B2A4D)',
+    teal: 'linear-gradient(135deg, #12D6BE, #00A896)',
+    navy: 'linear-gradient(135deg, #0B2A4D, #001F3D)',
     warn: 'linear-gradient(135deg, #F59E0B, #F97316)',
     purple: 'linear-gradient(135deg, #6D28D9, #4C1D95)',
   }[tone];
