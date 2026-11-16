@@ -956,6 +956,414 @@
     );
   }
 
+  /* ============================================================
+     Combined "Management Accounts" pack upload (client ask
+     2026-11-16: "add management account upload to import from
+     xero - make sure can read pdf and excel"). Xero's own combined
+     exports (the 6-sheet Management_Report.xlsx pack — Executive
+     Summary/Cash Summary/Profit and Loss/Balance Sheet/Aged
+     Receivables Summary/Aged Payables Summary — and separately the
+     7-sheet Reconciliation Reports pack) already have a HOME for
+     each of their sheets via the sheetHints wired onto 8 of the 13
+     schemas above (profitAndLoss, balanceSheet, bankReconciliation,
+     trialBalance, agedReceivables, agedPayables, executiveSummary,
+     cashSummary) — but until now the only way in was to open each
+     report card's own Import modal and pick the SAME combined file
+     up to 8 times. The functions below factor the row-building
+     pipeline that already lives inside ImportReportModal.handleFile
+     into schema-parameterised pure functions (no React state) so a
+     single combined-pack upload can run that exact same pipeline
+     once per matching sheet/section, instead of re-implementing a
+     second, simplified (and likely subtly wrong) parser. The
+     existing per-report ImportReportModal below is left completely
+     untouched to avoid any risk of regressing the proven single-
+     report import path — these are deliberately separate, parallel
+     functions, not a shared refactor. ---- */
+  const MGMT_PACK_EXCLUDE_ROW_RE = /^total\b|^grand total|^gross profit$|^net (profit|income|assets|liabilities|movement)\b|^opening balance$|^closing balance$/i;
+  function finalizeImportRow(schema, row, section, currentBucket) {
+    if (schema.guessSelect) {
+      Object.keys(schema.guessSelect).forEach((k) => { row[k] = schema.guessSelect[k](row); });
+    }
+    if (currentBucket) row.currentBucket = currentBucket;
+    const nameVal = row[schema.requiredKey] || '';
+    const sectionExcluded = schema.sectionFilter ? !schema.sectionFilter(section || '') : false;
+    const forcedKeep = schema.keepRowRe ? schema.keepRowRe.test(nameVal.trim()) : false;
+    row.include = nameVal.length > 0 && (forcedKeep || !MGMT_PACK_EXCLUDE_ROW_RE.test(nameVal.trim())) && !sectionExcluded;
+    return row;
+  }
+  function importRowHasContent(schema, r) {
+    const nameVal = r[schema.requiredKey] || '';
+    const hasNumber = schema.fields.some((f) => f.type === 'number' && Number(r[f.key]) !== 0);
+    return nameVal.length > 0 || hasNumber;
+  }
+  function buildImportRowsForValueColumn(schema, dataRows, sections, skipIndexes, cols, valueColIdx, currentBuckets, period) {
+    return dataRows.map((r, i) => {
+      if (skipIndexes.has(i)) return null;
+      const row = {};
+      schema.fields.forEach((f) => {
+        if (schema.periodValueField && f.key === schema.periodValueField) {
+          row[f.key] = parseAmountCell(valueColIdx !== -1 ? r[valueColIdx] : '');
+          return;
+        }
+        const idx = cols[f.key];
+        const raw = idx !== -1 ? r[idx] : '';
+        if (f.type === 'number') row[f.key] = parseAmountCell(raw);
+        else if (f.type === 'date') row[f.key] = parseDateCell(raw) || period;
+        else if (f.fromSection || f.type === 'select') row[f.key] = sections[i] || '';
+        else row[f.key] = String(raw || '').trim();
+      });
+      return finalizeImportRow(schema, row, sections[i], currentBuckets ? currentBuckets[i] : null);
+    }).filter(Boolean).filter((r) => importRowHasContent(schema, r));
+  }
+
+  /** Runs the exact same header-detection / multi-period / section /
+      headerless-PDF pipeline ImportReportModal.handleFile uses, as a
+      pure function against already-parsed rows for ONE schema. Returns
+      { error, detectedPeriod, extractedMeta, multiPeriod, rows } —
+      exactly one of multiPeriod/rows/error is meaningfully set. */
+  function buildImportResult(schema, parsed, fallbackPeriod, fileKind) {
+    const result = { error: null, detectedPeriod: null, extractedMeta: null, multiPeriod: null, rows: null };
+    if (!parsed || parsed.length < 2) { result.error = `No data rows found in this ${fileKind}.`; return result; }
+    result.detectedPeriod = detectReportPeriodLabel(parsed);
+    const effectivePeriod = result.detectedPeriod || fallbackPeriod;
+    if (schema.extractMeta) {
+      const extracted = schema.extractMeta(parsed);
+      if (extracted && Object.keys(extracted).length) result.extractedMeta = extracted;
+    }
+    const headerIdx = findHeaderRowIndex(parsed, schema.fields, schema.requiredKey, 25);
+    let built;
+    if (headerIdx !== -1) {
+      const header = parsed[headerIdx];
+      if (schema.periodValueField) {
+        const periodCols = detectPeriodColumns(header);
+        if (periodCols.length >= 2) {
+          const nonValueFields = schema.fields.filter((f) => f.key !== schema.periodValueField);
+          const cols = detectColumns(header, nonValueFields);
+          const dataRows = parsed.slice(headerIdx + 1);
+          const { sections, skipIndexes } = deriveSectionOverrides(dataRows, schema.sectionHeaderMap);
+          const currentBuckets = schema.currentBucketMap ? deriveSectionOverrides(dataRows, schema.currentBucketMap).sections : null;
+          const columnHasAnyValue = (idx) => dataRows.some((r, i) => !skipIndexes.has(i) && !isBlankCell(r[idx]));
+          const columns = periodCols.map((pc) => {
+            if (!columnHasAnyValue(pc.idx)) return { key: pc.key, label: pc.label, rows: [], totals: null, allBlank: true };
+            const colRows = buildImportRowsForValueColumn(schema, dataRows, sections, skipIndexes, cols, pc.idx, currentBuckets, effectivePeriod);
+            const totals = colRows.length ? schema.computeTotals(colRows.filter((r) => r.include), {}) : null;
+            return { key: pc.key, label: pc.label, rows: colRows, totals };
+          }).filter((c) => c.rows.length > 0 && !c.allBlank);
+          if (columns.length >= 2) { result.multiPeriod = columns; return result; }
+        }
+      }
+      const cols = detectColumnsWithFallback(header, schema.fields, detectColumns);
+      const dataRows = parsed.slice(headerIdx + 1);
+      const { sections, skipIndexes } = deriveSectionOverrides(dataRows, schema.sectionHeaderMap);
+      const currentBucketsSingle = schema.currentBucketMap ? deriveSectionOverrides(dataRows, schema.currentBucketMap).sections : null;
+      built = dataRows.map((r, i) => {
+        if (skipIndexes.has(i)) return null;
+        const row = {};
+        schema.fields.forEach((f) => {
+          const idx = cols[f.key];
+          const raw = idx !== -1 ? r[idx] : '';
+          if (f.type === 'number') row[f.key] = parseAmountCell(raw);
+          else if (f.type === 'date') row[f.key] = parseDateCell(raw) || effectivePeriod;
+          else if (f.fromSection || f.type === 'select') row[f.key] = sections[i] || '';
+          else row[f.key] = String(raw || '').trim();
+        });
+        return finalizeImportRow(schema, row, sections[i], currentBucketsSingle ? currentBucketsSingle[i] : null);
+      }).filter(Boolean).filter((r) => importRowHasContent(schema, r));
+    } else {
+      built = buildHeaderlessRows(parsed, schema.fields, schema.requiredKey, (classified, fields, requiredKey, numberFields, section) => {
+        const row = {};
+        fields.forEach((f) => {
+          if (f.key === requiredKey) { row[f.key] = classified.label; return; }
+          if (f.fromSection || f.type === 'select') { row[f.key] = section || ''; return; }
+          if (f.type === 'date') { row[f.key] = effectivePeriod; return; }
+          if (f.type === 'number') {
+            const numIdx = numberFields.indexOf(f);
+            row[f.key] = numIdx !== -1 && numIdx < classified.numbers.length ? parseAmountCell(classified.numbers[numIdx]) : 0;
+            return;
+          }
+          row[f.key] = '';
+        });
+        return finalizeImportRow(schema, row, section);
+      }, schema.sectionHeaderMap);
+      if (built) built = built.filter((r) => importRowHasContent(schema, r));
+      if (!built || built.length === 0) {
+        result.error = `Could not find a "${schema.fields.find((f) => f.key === schema.requiredKey).label}" column in this ${fileKind}.`;
+        return result;
+      }
+    }
+    if (!built || built.length === 0) { result.error = `No usable rows found in this ${fileKind}.`; return result; }
+    result.rows = built;
+    return result;
+  }
+
+  // The report types a combined pack can plausibly contain — any
+  // schema that declares sheetHints (the same list pickSheetName
+  // matches against for a single-report import). Covers BOTH the
+  // 6-sheet Management_Report.xlsx pack and the 7-sheet
+  // Reconciliation Reports pack, since matching is purely by which
+  // sheet names are actually present in the uploaded file.
+  const MGMT_PACK_SCHEMA_KEYS = Object.keys(REPORT_SCHEMAS).filter((k) => REPORT_SCHEMAS[k].sheetHints && REPORT_SCHEMAS[k].sheetHints.length);
+
+  /** Best-effort PDF section splitter — a combined PDF export has no
+      "sheet" concept, so parseImportFile's PDF branch returns every
+      page's text flattened into one row list. Standalone title rows
+      (a row with 1-2 short text cells and no trailing figures, e.g.
+      "Profit and Loss" printed at the top of its page/section) are
+      detected using the SAME sheetHints substrings already used for
+      Excel sheet-matching, and used as split points. Returns
+      { [schemaKey]: rows[] } or null if no recognisable section
+      titles were found anywhere in the PDF (most likely because the
+      client doesn't actually export this pack as PDF, only Excel —
+      no real combined-pack PDF sample has been seen yet). */
+  function splitPdfRowsBySections(rows) {
+    const titleEntries = [];
+    MGMT_PACK_SCHEMA_KEYS.forEach((key) => {
+      (REPORT_SCHEMAS[key].sheetHints || []).forEach((hint) => titleEntries.push({ hint: String(hint).toLowerCase(), key }));
+    });
+    const breaks = [];
+    (rows || []).forEach((r, i) => {
+      const nonEmpty = (r || []).map((c) => String(c || '').trim()).filter((c) => c !== '');
+      if (nonEmpty.length === 0 || nonEmpty.length > 2) return; // title rows are standalone text, not label+figures
+      const joined = nonEmpty.join(' ').toLowerCase();
+      for (const { hint, key } of titleEntries) {
+        if (joined === hint || joined.startsWith(hint)) { breaks.push({ idx: i, key }); break; }
+      }
+    });
+    if (breaks.length === 0) return null;
+    breaks.sort((a, b) => a.idx - b.idx);
+    const chunks = {};
+    for (let bi = 0; bi < breaks.length; bi++) {
+      const start = breaks[bi].idx;
+      const end = bi + 1 < breaks.length ? breaks[bi + 1].idx : rows.length;
+      const key = breaks[bi].key;
+      chunks[key] = (chunks[key] || []).concat(rows.slice(start, end));
+    }
+    return chunks;
+  }
+
+  /** Reads an Excel workbook ONCE and returns, for every schema in
+      MGMT_PACK_SCHEMA_KEYS, the matching sheet's cleaned rows — a
+      genuine substring match only (mirrors pickSheetName's own
+      matching rule), never the "fall back to sheet 0" behaviour
+      pickSheetName uses for a single-report import, since a wrong
+      silent fallback here would feed e.g. the Trial Balance sheet's
+      rows into the Aged Receivables schema with no error shown. */
+  function readWorkbookForPack(arrayBuffer) {
+    const wb = window.XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' });
+    const out = {};
+    MGMT_PACK_SCHEMA_KEYS.forEach((key) => {
+      const hints = REPORT_SCHEMAS[key].sheetHints;
+      let matchedSheet = null;
+      for (const hint of hints) {
+        const h = String(hint).toLowerCase();
+        const found = wb.SheetNames.find((n) => String(n || '').toLowerCase().includes(h));
+        if (found) { matchedSheet = found; break; }
+      }
+      if (!matchedSheet) return;
+      const sheet = wb.Sheets[matchedSheet];
+      const rawRows = window.XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: '' });
+      const cleaned = rawRows.map((r) => r.map((c) => (c == null ? '' : String(c)))).filter((r) => r.some((v) => v.trim() !== ''));
+      if (cleaned.length > 0) out[key] = { sheetName: matchedSheet, rows: cleaned };
+    });
+    return out;
+  }
+
+  function ImportManagementPackModal({ onClose }) {
+    const [fileName, setFileName] = useState('');
+    const [fileKindUsed, setFileKindUsed] = useState('');
+    const [parsing, setParsing] = useState(false);
+    const [error, setError] = useState('');
+    const [results, setResults] = useState(null); // [{ key, meta, schema, status, rows|columns, period, selected }]
+    const [importing, setImporting] = useState(false);
+    const fileRef = useRef(null);
+
+    const buildResultsFromPerSchemaRows = (perSchemaRows, fileKind) => {
+      const out = [];
+      MGMT_PACK_SCHEMA_KEYS.forEach((key) => {
+        const entry = perSchemaRows[key];
+        if (!entry || !entry.rows || entry.rows.length === 0) return; // sheet/section simply not present in this file
+        const schema = REPORT_SCHEMAS[key];
+        const meta = window.Store.xeroReportTypes().find((t) => t.key === key);
+        const fallbackPeriod = defaultPeriodFor(key);
+        const r = buildImportResult(schema, entry.rows, fallbackPeriod, fileKind);
+        if (r.error) {
+          out.push({ key, meta, schema, status: 'error', message: r.error, selected: false });
+        } else if (r.multiPeriod) {
+          out.push({ key, meta, schema, status: 'multi', columns: r.multiPeriod, selected: true });
+        } else {
+          const period = r.detectedPeriod || fallbackPeriod;
+          const totals = schema.computeTotals(r.rows.filter((row) => row.include), r.extractedMeta || {});
+          out.push({ key, meta, schema, status: 'rows', rows: r.rows, meta_: r.extractedMeta || {}, period, totals, selected: true });
+        }
+      });
+      return out;
+    };
+
+    const handleFile = (file) => {
+      setError(''); setFileName(file.name); setResults(null); setParsing(true);
+      const name = String(file.name || '').toLowerCase();
+      if (/\.(xlsx|xls)$/.test(name)) {
+        setFileKindUsed('Excel file');
+        if (!window.XLSX) { setParsing(false); setError('Excel parser did not load — check your connection and try again.'); return; }
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const perSchemaRows = readWorkbookForPack(reader.result);
+            const out = buildResultsFromPerSchemaRows(perSchemaRows, 'Excel file');
+            setParsing(false);
+            if (out.length === 0) {
+              setError(`No recognisable Xero report sheets were found in this file. This feature expects a COMBINED pack export (e.g. Xero's "Management Report" — Executive Summary/Cash Summary/Profit and Loss/Balance Sheet/Aged Receivables Summary/Aged Payables Summary all in one workbook), not a single-report export. To import a single report, use that report card's own "Import" button instead.`);
+              return;
+            }
+            setResults(out);
+          } catch (e) {
+            setParsing(false);
+            setError('Could not read this Excel file. Please check it is a valid .xlsx/.xls export and try again.');
+          }
+        };
+        reader.onerror = () => { setParsing(false); setError('Could not read this file.'); };
+        reader.readAsArrayBuffer(file);
+      } else if (/\.pdf$/.test(name)) {
+        setFileKindUsed('PDF');
+        parseImportFile(file).then((flatRows) => {
+          const chunks = splitPdfRowsBySections(flatRows);
+          setParsing(false);
+          if (!chunks) {
+            setError(`Couldn\u2019t find any recognisable report section titles (e.g. "Profit and Loss", "Balance Sheet") in this PDF. Combined packs are usually exported from Xero as Excel, not PDF \u2014 please try the Excel (.xlsx) export of this pack instead, or import each report individually from its own card below.`);
+            return;
+          }
+          const perSchemaRows = {};
+          Object.keys(chunks).forEach((key) => { perSchemaRows[key] = { rows: chunks[key] }; });
+          const out = buildResultsFromPerSchemaRows(perSchemaRows, 'PDF');
+          if (out.length === 0) {
+            setError('Found section titles in this PDF but couldn\u2019t extract usable rows from any of them. Please try the Excel export of this pack instead.');
+            return;
+          }
+          setResults(out);
+        }).catch((e) => {
+          setParsing(false);
+          setError(e.message || 'Could not read this PDF.');
+        });
+      } else {
+        setParsing(false);
+        setError('Please choose the combined pack as an Excel (.xlsx/.xls) or PDF file. A single-report CSV won\u2019t contain more than one report type \u2014 use that report\u2019s own "Import" button instead.');
+      }
+    };
+
+    const onFileChange = (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      if (!/\.(xlsx|xls|pdf)$/i.test(f.name)) { setError('Please choose an .xlsx, .xls or .pdf file.'); return; }
+      handleFile(f);
+    };
+
+    const toggleSelected = (key) => setResults((rs) => rs.map((r) => (r.key === key ? { ...r, selected: !r.selected } : r)));
+    const reset = () => { setResults(null); setFileName(''); setError(''); if (fileRef.current) fileRef.current.value = ''; };
+
+    const selectableCount = results ? results.filter((r) => r.status !== 'error').length : 0;
+    const selectedCount = results ? results.filter((r) => r.selected && r.status !== 'error').length : 0;
+
+    const doImportAll = () => {
+      if (!results) return;
+      const chosen = results.filter((r) => r.selected && r.status !== 'error');
+      if (chosen.length === 0) { window.Store.toast('Select at least one report type to import', 'danger'); return; }
+      setImporting(true);
+      let snapshotCount = 0;
+      chosen.forEach((r) => {
+        if (r.status === 'multi') {
+          r.columns.forEach((c) => {
+            const cleanRows = c.rows.filter((row) => row.include).map((row) => {
+              const rest = {}; Object.keys(row).forEach((k) => { if (k !== 'include') rest[k] = row[k]; }); return rest;
+            });
+            const totals = r.schema.computeTotals(cleanRows, {});
+            window.Store.addXeroImport(r.key, { period: c.label, fileName, meta: {}, rows: cleanRows, totals });
+            snapshotCount++;
+          });
+        } else {
+          const cleanRows = r.rows.filter((row) => row.include).map((row) => {
+            const rest = {}; Object.keys(row).forEach((k) => { if (k !== 'include') rest[k] = row[k]; }); return rest;
+          });
+          const totals = r.schema.computeTotals(cleanRows, r.meta_ || {});
+          window.Store.addXeroImport(r.key, { period: r.period, fileName, meta: r.meta_ || {}, rows: cleanRows, totals });
+          snapshotCount++;
+        }
+      });
+      setImporting(false);
+      window.Store.toast(`Imported ${chosen.length} report type${chosen.length === 1 ? '' : 's'} (${snapshotCount} snapshot${snapshotCount === 1 ? '' : 's'}) from ${fileName}`, 'success');
+      onClose();
+    };
+
+    return (
+      <ArsModal open onClose={onClose} title="Import Management Accounts pack from Xero" subtitle="Upload Xero's combined report pack once — we'll match each sheet/section to the right report type automatically" width={results ? 720 : 480}
+        footer={results ? (
+          <>
+            <ArsButton variant="secondary" onClick={reset}>Choose a different file</ArsButton>
+            <ArsButton onClick={doImportAll} disabled={importing || selectedCount === 0}>
+              {importing ? 'Importing\u2026' : `Import ${selectedCount} report type${selectedCount === 1 ? '' : 's'}`}
+            </ArsButton>
+          </>
+        ) : (
+          <ArsButton variant="secondary" onClick={onClose}>Cancel</ArsButton>
+        )}>
+        {!results ? (
+          <>
+            <div style={{ background: '#EEF3FF', border: '1px solid #D6E1FF', borderRadius: 8, padding: 12, marginBottom: 14, fontSize: 12.5, color: 'var(--arsela-navy)', lineHeight: 1.5 }}>
+              <b>How to export from Xero:</b> Reports {'\u2192'} run the "Management Report" (or "Reconciliation Reports") combined pack {'\u2192'} Export {'\u2192'} Excel (recommended) or PDF. This single file can contain up to {MGMT_PACK_SCHEMA_KEYS.length} report types {'\u2014'} every sheet/section we recognise is imported in one go.
+            </div>
+            <input ref={fileRef} type="file" accept=".xlsx,.xls,.pdf" onChange={onFileChange} style={{ display: 'none' }}/>
+            <div style={{ border: '1.5px dashed var(--arsela-border-strong)', borderRadius: 8, padding: 24, textAlign: 'center', background: '#FAFBFD', cursor: parsing ? 'default' : 'pointer', marginTop: 6, opacity: parsing ? 0.7 : 1 }} onClick={() => !parsing && fileRef.current && fileRef.current.click()}>
+              <div style={{ width: 40, height: 40, borderRadius: 8, background: 'var(--arsela-blue-50)', color: 'var(--arsela-blue)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', marginBottom: 10 }}>
+                <IconLayers size={20}/>
+              </div>
+              <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--arsela-navy)' }}>{parsing ? 'Reading file\u2026' : `Click to attach ${fileName || 'the combined pack'}`}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--arsela-text-muted)', marginTop: 3 }}>Excel (.xlsx/.xls) or PDF {'\u2014'} Management Report / Reconciliation Reports pack</div>
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', marginTop: 8, lineHeight: 1.4 }}>
+              Excel gives the most reliable results (each report lives on its own named sheet). PDF works on a best-effort basis {'\u2014'} it looks for each report's title printed at the top of its section; if nothing is found, export the pack as Excel instead.
+            </div>
+            {error && <div style={{ marginTop: 12, fontSize: 12.5, color: 'var(--arsela-danger)', fontWeight: 600, lineHeight: 1.5 }}>{error}</div>}
+          </>
+        ) : (
+          <>
+            <div style={{ fontSize: 12.5, color: 'var(--arsela-text-muted)', marginBottom: 10 }}>
+              <b style={{ color: 'var(--arsela-navy)' }}>{fileName}</b> ({fileKindUsed}) {'\u2014'} matched {results.length} report type{results.length === 1 ? '' : 's'}
+            </div>
+            <div style={{ border: '1px solid var(--arsela-border)', borderRadius: 8, overflow: 'hidden' }}>
+              {results.map((r, i) => {
+                const rowCount = r.status === 'rows' ? r.rows.filter((row) => row.include).length
+                  : r.status === 'multi' ? r.columns.reduce((a, c) => a + c.rows.filter((row) => row.include).length, 0) : 0;
+                return (
+                  <label key={r.key} style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10, padding: '10px 14px', borderBottom: i < results.length - 1 ? '1px solid var(--arsela-border)' : 'none', cursor: r.status === 'error' ? 'default' : 'pointer', background: r.selected ? '#fff' : '#FAFBFD', opacity: r.status === 'error' ? 0.75 : 1 }}>
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flex: 1, minWidth: 0 }}>
+                      <input type="checkbox" checked={r.selected} disabled={r.status === 'error'} onChange={() => toggleSelected(r.key)} style={{ marginTop: 3 }}/>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--arsela-navy)' }}>{r.meta.label}</div>
+                        {r.status === 'error' ? (
+                          <div style={{ fontSize: 11.5, color: 'var(--arsela-danger)', marginTop: 2 }}>{r.message}</div>
+                        ) : r.status === 'multi' ? (
+                          <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', marginTop: 2 }}>{r.columns.length} months detected {'\u2014'} {rowCount} rows total, imported as separate monthly snapshots</div>
+                        ) : (
+                          <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', marginTop: 2 }}>{rowCount} rows {'\u2022'} {r.period}</div>
+                        )}
+                      </div>
+                    </div>
+                    {r.status !== 'error' && (
+                      <ArsBadge tone="success" size="sm">Ready</ArsBadge>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', marginTop: 8, lineHeight: 1.4 }}>
+              Each report type keeps its own include/exclude row logic and is stored exactly as if you'd imported it separately. Review individual rows afterwards from each report card's "View history" if needed.
+            </div>
+            {error && <div style={{ marginTop: 12, fontSize: 12.5, color: 'var(--arsela-danger)', fontWeight: 600 }}>{error}</div>}
+          </>
+        )}
+      </ArsModal>
+    );
+  }
+
   /* ---- generic import modal — schema-driven column detection +
      editable preview table, mirroring ExpensesScreen's ImportExpensesModal ---- */
   function ImportReportModal({ reportKey, onClose }) {
@@ -1765,6 +2173,7 @@
     useEffect(() => window.Store.subscribe(setS), []);
     const [importKey, setImportKey] = useState(null);
     const [historyKey, setHistoryKey] = useState(null);
+    const [packOpen, setPackOpen] = useState(false);
 
     const reportTypes = window.Store.xeroReportTypes();
     const importedCount = reportTypes.filter((t) => window.Store.latestXeroImport(t.key)).length;
@@ -1786,6 +2195,23 @@
             </div>
           </div>
 
+          {/* Combined "Management Accounts" pack upload (client ask
+              2026-11-16) \u2014 sits above the per-report grid as a shortcut:
+              upload Xero's combined Management Report / Reconciliation
+              Reports pack ONCE (Excel or PDF) and every sheet/section we
+              recognise is matched and imported automatically, instead of
+              clicking Import on each card and re-picking the same file. */}
+          <ArsCard style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 20, background: 'var(--arsela-gradient-aurora, var(--arsela-navy))', border: 'none' }}>
+            <div style={{ width: 42, height: 42, borderRadius: 9, background: 'rgba(255,255,255,0.15)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><IconLayers size={19}/></div>
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <div style={{ fontSize: 14, fontWeight: 700, color: '#fff' }}>Import a Management Accounts pack</div>
+              <div style={{ fontSize: 12, color: 'rgba(255,255,255,0.8)', marginTop: 3, lineHeight: 1.5 }}>
+                Upload Xero's combined report (Excel or PDF) once {'\u2014'} we'll match each sheet to the right report type and import it automatically.
+              </div>
+            </div>
+            <ArsButton variant="secondary" icon={<IconLayers size={14}/>} onClick={() => setPackOpen(true)} style={{ flexShrink: 0, background: '#fff' }}>Upload pack</ArsButton>
+          </ArsCard>
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 16, marginBottom: 20 }}>
             {reportTypes.map((t) => (
               <ReportCard key={t.key} reportKey={t.key} onImport={setImportKey} onView={setHistoryKey}/>
@@ -1797,9 +2223,10 @@
 
         {importKey && <ImportReportModal key={importKey} reportKey={importKey} onClose={() => setImportKey(null)}/>}
         {historyKey && <ReportHistoryModal reportKey={historyKey} onClose={() => setHistoryKey(null)}/>}
+        {packOpen && <ImportManagementPackModal onClose={() => setPackOpen(false)}/>}
       </AppFrame>
     );
   }
 
-  Object.assign(window, { DataImportsScreen, REPORT_SCHEMAS, ImportReportModal, TotalsStrip, defaultPeriodFor });
+  Object.assign(window, { DataImportsScreen, REPORT_SCHEMAS, ImportReportModal, ImportManagementPackModal, TotalsStrip, defaultPeriodFor });
 })();

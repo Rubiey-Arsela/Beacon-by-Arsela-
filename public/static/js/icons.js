@@ -51,6 +51,10 @@ const IconArchive = (p) => <Icon {...p}><rect x="3" y="4" width="18" height="5" 
 // Two overlapping ledger columns with a matching tick — represents
 // reconciling one ledger (Xero) against another (bank / claims / etc).
 const IconReconcile = (p) => <Icon {...p}><rect x="2.5" y="4" width="9" height="16" rx="1.5"/><rect x="12.5" y="4" width="9" height="16" rx="1.5"/><path d="M5.5 9.5l1.5 1.5 2.5-3"/><path d="M15.5 13.5l1.5 1.5 2.5-3"/></Icon>;
+// Stacked layers — represents a single combined export (Xero's
+// multi-sheet "Management Report" / "Reconciliation Reports" pack)
+// fanning out into several report types at once.
+const IconLayers = (p) => <Icon {...p}><path d="M12 3 2 8l10 5 10-5-10-5z"/><path d="M2 12l10 5 10-5"/><path d="M2 16l10 5 10-5"/></Icon>;
 
 Object.assign(window, {
   IconDashboard, IconWallet, IconReceipt, IconCheck, IconApproval, IconChart,
@@ -59,5 +63,5 @@ Object.assign(window, {
   IconTrend, IconMore, IconClose, IconCalendar, IconBuilding, IconShield,
   IconTag, IconMenu, IconLock, IconMail, IconEye, IconCompass, IconInbox,
   IconFile, IconHelp, IconInfo, IconExport, IconClock, IconEdit, IconRefresh,
-  IconArrowRight, IconTrash, IconArchive, IconReconcile
+  IconArrowRight, IconTrash, IconArchive, IconReconcile, IconLayers
 });
