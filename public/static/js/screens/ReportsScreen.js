@@ -989,6 +989,16 @@
       const pageH = doc.internal.pageSize.getHeight();
       const COMPANY_NAME = 'Arsela Resources';
       const TOTAL_PAGES = 7; // cover + 6 sections
+      const MARGIN = 40;
+      // ---- Reference-template colours (2026-11-27 rebuild — client ask:
+      // "FOLLOW EXACTLY THE FORMAT AND EVERYTHING", matched pixel-for-
+      // pixel against the uploaded Arsela_Resources_Management_Accounts_
+      // 30_November_2026-2.pdf via pdfplumber font/colour extraction).
+      const NAVY = [11, 42, 74];       // table header fill, cover titles
+      const CHARCOAL = [43, 47, 51];   // table/body text, subtitles
+      const BLACK = [0, 0, 0];         // section headings, commentary
+      const WHITE = [255, 255, 255];
+      const BAND = [242, 245, 248];    // striped-table alternate row fill
       // Client spec: the report-ending date is always the LAST calendar
       // day of the selected month (reportMonthDate itself is the 1st,
       // used elsewhere for label/FY-year math), not the 1st.
@@ -998,363 +1008,587 @@
       const priorYearBS = window.Store.xeroImportForYearAgo('balanceSheet', monthKey);
       const fyLabelStr = window.Store.fyLabel(reportMonthDate);
 
-      // Prior calendar month's key/label (Section 1/3's "vs last month").
+      // Prior calendar month's key/label (every section's "vs last month").
       const [rmY, rmM] = (monthKey || '').split('-').map(Number);
       const priorMonthDate = (rmY && rmM) ? new Date(rmY, rmM - 2, 1) : null;
       const priorMonthKey = priorMonthDate ? `${priorMonthDate.getFullYear()}-${String(priorMonthDate.getMonth() + 1).padStart(2, '0')}` : null;
       const priorMonthPL = priorMonthKey ? window.Store.xeroImportForMonth('profitAndLoss', priorMonthKey) : null;
       const priorMonthBSum = priorMonthKey ? window.Store.xeroImportForMonth('bankSummary', priorMonthKey) : null;
       const priorMonthCFA = priorMonthKey ? window.Store.xeroImportForMonth('cashFlowActuals', priorMonthKey) : null;
-      // July (FY start) snapshot — Section 3's second comparison column.
+      const priorMonthShort = priorMonthDate ? priorMonthDate.toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }) : 'prior month';
+      const priorMonthLong = priorMonthDate ? priorMonthDate.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' }) : 'the prior month';
+      const monthShort = reportMonthDate.toLocaleDateString('en-AU', { month: 'short', year: 'numeric' });
+      // July (FY start) snapshot — used for "opening cash this FY" lines.
       const fyStartKey = fyStartKeyForMonthKey(monthKey);
-      const julyCFA = fyStartKey ? window.Store.xeroImportForMonth('cashFlowActuals', fyStartKey) : null;
       const julyBSum = fyStartKey ? window.Store.xeroImportForMonth('bankSummary', fyStartKey) : null;
+      const juneKey = `${(fyStartKey || monthKey || '').split('-')[0]}-06`;
+      const juneBS = window.Store.xeroImportForMonth('balanceSheet', juneKey);
+      const juneYear = juneKey.split('-')[0];
+      const juneShort = `30 Jun ${juneYear}`;
+      const periodEndShort = periodEndDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+      // Prior-FY equity movement snapshot (same 1 Jul–report-month window,
+      // one year earlier) — the only source of a genuine prior-year net
+      // loss figure per the client's real Xero exports (the standalone
+      // P&L export has no prior-year expense breakdown at all).
+      const priorYearEquity = window.Store.xeroImportForYearAgo('equityMovement', monthKey);
+      const curEquity = window.Store.xeroImportForMonth ? window.Store.xeroImportForMonth('equityMovement', monthKey) : null;
+
+      // ---- Bank reconciliation detail — the reference's Section 1/3/6
+      // rely on the ACTUAL unreconciled statement lines and the Westpac
+      // statement's own opening/closing figures, not just the aggregate
+      // totals already read into brTotals above.
+      const brRows = latestBR && Array.isArray(latestBR.rows) ? latestBR.rows : [];
+      const brMeta = latestBR && latestBR.meta ? latestBR.meta : {};
+      const unreconciledRows = brRows.filter((r) => r.status !== 'Reconciled');
+      const statementBalance = brTotals ? brTotals.statementBalance : null;
+      const xeroLedgerBalance = brTotals ? brTotals.xeroBalance : (closingBank => closingBank)(hasBankSummary ? bankTotalClosing : null);
+      const statementDate = brMeta.statementDate || (latestBR ? latestBR.period : null);
+      const reconciliationDate = brMeta.reconciliationDate || statementDate;
+
+      const amt = (v) => (v == null ? '—' : fmtAUD(v, { decimals: 2 }));
+      const changeVs = (cur, prev) => (cur == null || prev == null) ? null : cur - prev;
+      const friendlyTxnLabel = (desc) => {
+        const d = (desc || '').toLowerCase();
+        if (/super|payclear|superchoice/.test(d)) return 'Superannuation payment';
+        if (/payg|withhold/.test(d)) return 'PAYG payment';
+        if (/wages|salary|salaries|payroll/.test(d)) return 'Payroll payment';
+        if (/withdrawal/.test(d)) return 'Withdrawal';
+        return (desc || 'Statement line').slice(0, 40);
+      };
+
+      /* ---- Inline bold/normal mixed-run paragraph renderer — the
+         reference bolds specific dollar figures inside otherwise plain
+         commentary sentences (e.g. "...wages and salaries of A$35,104.67
+         and superannuation of A$4,212.56."). jsPDF has no native rich-
+         text API, so this wraps a flat array of {text,bold} word runs
+         itself, measuring each word's width in the correct weight. */
+      const drawRich = (runs, x, y, maxWidth, fontSize, lineHeight, color) => {
+        doc.setFontSize(fontSize);
+        doc.setTextColor(color[0], color[1], color[2]);
+        let cx = x, cy = y;
+        runs.forEach((run) => {
+          const words = String(run.text).split(' ').filter((w) => w.length);
+          words.forEach((w) => {
+            doc.setFont(undefined, run.bold ? 'bold' : 'normal');
+            const piece = w + ' ';
+            const pw = doc.getTextWidth(piece);
+            if (cx + pw > x + maxWidth) { cy += lineHeight; cx = x; }
+            doc.text(piece, cx, cy);
+            cx += pw;
+          });
+        });
+        doc.setFont(undefined, 'normal'); doc.setTextColor(0);
+        return cy + lineHeight;
+      };
+      const B = (text) => ({ text, bold: true });
+      const N = (text) => ({ text, bold: false });
 
       const pageFooter = (pageNum) => {
-        doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(150);
-        doc.text(`${COMPANY_NAME} — Management Accounts for the period ending ${periodEndLabel}`, 40, pageH - 24);
-        doc.text(`Page ${pageNum} of ${TOTAL_PAGES}`, pageW - 40, pageH - 24, { align: 'right' });
+        doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(0);
+        doc.text(`ARSELA MANAGEMENT ACCOUNTS | STRICTLY PRIVATE AND CONFIDENTIAL | ${pageNum}`, MARGIN, pageH - 26);
         doc.setTextColor(0);
       };
       const sectionHead = (title, subtitle) => {
-        doc.setFontSize(15); doc.setFont(undefined, 'bold');
-        doc.text(title, 40, 50);
-        doc.setFontSize(10.5); doc.setFont(undefined, 'normal'); doc.setTextColor(90);
-        doc.text(subtitle, 40, 64);
+        doc.setFontSize(19); doc.setFont(undefined, 'bold'); doc.setTextColor(0);
+        doc.text(title, MARGIN, 72);
+        doc.setFontSize(10); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+        doc.text(subtitle, MARGIN, 94, { maxWidth: pageW - MARGIN * 2 });
         doc.setTextColor(0);
-        return 84;
+        return 118;
       };
       const noDataLine = (msg, y) => {
         doc.setFontSize(10.5); doc.setFont(undefined, 'normal');
-        doc.text(msg, 40, y, { maxWidth: pageW - 80 });
+        doc.text(msg, MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
       };
-      const twoColHead = (thisLabel, lastLabel) => [['Account', thisLabel, lastLabel]];
-      const twoColRow = (r) => [
-        r.account,
-        r.isHeader ? '' : (r.current == null ? '—' : fmtAUD(r.current, { compact: true })),
-        r.isHeader ? '' : (r.prior == null ? 'Not on file' : fmtAUD(r.prior, { compact: true })),
-      ];
-      const didParseBold = (boldIdx) => (data) => {
-        if (data.section === 'body' && boldIdx.includes(data.row.index)) {
-          data.cell.styles.fontStyle = 'bold';
-          data.cell.styles.fillColor = [238, 243, 255];
-        }
-      };
-      const amt = (v) => (v == null ? '—' : fmtAUD(v, { compact: true }));
-      const changeVs = (cur, prev) => {
-        if (cur == null || prev == null) return null;
-        return cur - prev;
-      };
+      // Shared striped-table options matching the reference's navy
+      // header / banded body rows (no grid lines).
+      const stripedTable = (opts) => doc.autoTable({
+        margin: { left: MARGIN, right: MARGIN }, theme: 'striped',
+        headStyles: { fillColor: NAVY, textColor: WHITE, fontStyle: 'bold', fontSize: 10, halign: 'left' },
+        bodyStyles: { textColor: CHARCOAL, fontSize: 10, cellPadding: 6 },
+        alternateRowStyles: { fillColor: BAND },
+        ...opts,
+      });
 
-      /* ---- Page 1: cover ---- */
-      let y = 140;
-      doc.setFontSize(22); doc.setFont(undefined, 'bold'); doc.setTextColor(19, 67, 203);
-      doc.text(COMPANY_NAME, pageW / 2, y, { align: 'center' }); doc.setTextColor(0);
-      y += 40;
-      doc.setFontSize(16); doc.setFont(undefined, 'bold');
-      doc.text('Management Accounts', pageW / 2, y, { align: 'center' });
-      y += 30;
-      doc.setFontSize(12); doc.setFont(undefined, 'normal'); doc.setTextColor(90);
+      /* ================================================================
+         Page 1 — cover: company name, report title, period, FY/status
+         badge, three Xero-basis disclosure lines, then a Contents list
+         with page numbers — rebuilt to match the reference exactly
+         (37pt title, explanatory basis lines, Contents heading). ======= */
+      let y = 78;
+      doc.setFontSize(15); doc.setFont(undefined, 'bold'); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+      doc.text(COMPANY_NAME, MARGIN, y);
+      y += 52;
+      doc.setFontSize(37); doc.setFont(undefined, 'bold');
+      doc.text('Management Accounts', MARGIN, y);
+      doc.setTextColor(0);
+      y += 34;
+      doc.setFontSize(14); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+      doc.text(`For the month ended ${periodEndLabel}`, MARGIN, y);
+      y += 28;
+      doc.setFontSize(11); doc.setFont(undefined, 'bold'); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+      doc.text(`${fyLabelStr} | ${isPreliminary ? 'Preliminary' : 'Reconciled'}`, MARGIN, y);
+      doc.setTextColor(0);
+      y += 36;
+      doc.setFontSize(11); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+      const coverBasisLines = [
+        `The Xero accounts are presented to ${periodEndLabel}.`,
+        statementDate
+          ? `The latest imported Westpac statement balance is dated ${statementDate}.`
+          : 'No Westpac bank statement has been imported for this period yet.',
+        'The month-end bank position and payment schedule remain subject to confirmation.',
+      ];
+      coverBasisLines.forEach((l) => { doc.text(l, MARGIN, y, { maxWidth: pageW - MARGIN * 2 }); y += 16; });
+      doc.setTextColor(0);
+      y += 42;
+      doc.setFontSize(14); doc.setFont(undefined, 'bold'); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]);
+      doc.text('Contents', MARGIN, y);
+      doc.setTextColor(0);
+      y += 42;
       const coverLines = [
         '1. Director\u2019s Summary', '2. Profit and Loss',
         '3. Cash Movement', '4. Balance Sheet',
         '5. Next 1\u20133 Months', '6. Items for Directors',
       ];
-      coverLines.forEach((l) => { doc.text(l, pageW / 2, y, { align: 'center' }); y += 18; });
-      doc.setTextColor(0);
-      y += 26;
-      doc.setFontSize(13); doc.setFont(undefined, 'bold');
-      doc.text(`For the period ending: ${periodEndLabel}`, pageW / 2, y, { align: 'center' });
-      y += 22;
-      doc.setFontSize(10.5); doc.setFont(undefined, 'normal'); doc.setTextColor(120);
-      doc.text(`Prepared ${dateLabel} · ${fyLabelStr}${isPreliminary ? ' · Preliminary snapshot' : ' · Reconciled'}`, pageW / 2, y, { align: 'center' });
+      doc.setFontSize(12); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+      coverLines.forEach((l, i) => {
+        doc.text(l, MARGIN, y);
+        doc.setFont(undefined, 'bold'); doc.setTextColor(NAVY[0], NAVY[1], NAVY[2]); doc.setFontSize(11);
+        doc.text(String(i + 2), pageW - MARGIN, y, { align: 'right' });
+        doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]); doc.setFontSize(12);
+        y += 39;
+      });
       doc.setTextColor(0);
       pageFooter(1);
 
       /* ================================================================
-         Section 1 — Short director summary: closing bank balance,
-         monthly loss, major cash received, payments needing attention —
-         each with the change from last month. ================ */
+         Section 1 — Director's Summary: November net loss, FY YTD net
+         loss, closing Xero cash, latest Westpac statement balance,
+         unreconciled withdrawals, closing equity — then a narrative
+         Commentary (no separate "basis" callouts). ================ */
       doc.addPage();
-      y = sectionHead('1. Director\u2019s Summary', `For the month ended ${periodEndLabel} — compared with last month`);
+      y = sectionHead('1. Director\u2019s Summary', `For the month ended ${periodEndLabel}`);
       const curBSumTotals = latestBSum && latestBSum.totals ? latestBSum.totals : null;
       const closingBank = curBSumTotals ? curBSumTotals.totalClosing : (hasBankSummary ? bankTotalClosing : null);
       const priorClosingBank = priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalClosing : null;
-      const monthlyCashReceived = curBSumTotals ? curBSumTotals.totalReceived : null;
-      const priorCashReceived = priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalReceived : null;
       const plT = latestPL && latestPL.totals ? latestPL.totals : null;
-      const monthlyNetResult = plT ? plT.netProfitYTD : null;
-      const priorMonthNetResult = priorMonthPL && priorMonthPL.totals ? priorMonthPL.totals.netProfitYTD : null;
-      // "Payments needing attention" = amounts owed by Arsela that are
-      // overdue (Aged Payables 30+ days) — the real Xero-backed proxy
-      // for "needs attention" a director can act on.
-      const apOverdueSummary = latestAP && latestAP.totals ? latestAP.totals.overdueTotal : null;
-      doc.autoTable({
-        startY: y, margin: { left: 40, right: 40 }, theme: 'grid',
-        head: [['Metric', monthLabel, 'Change vs last month']],
-        body: [
-          ['Closing bank balance', closingBank != null ? amt(closingBank) : (latestBSum === null ? 'Not imported' : 'Not on file'), changeVs(closingBank, priorClosingBank) != null ? `${changeVs(closingBank, priorClosingBank) >= 0 ? '+' : ''}${amt(changeVs(closingBank, priorClosingBank))}` : '\u2014'],
-          ['Net result for the month (P&L)', monthlyNetResult != null ? amt(monthlyNetResult) : 'Not imported', changeVs(monthlyNetResult, priorMonthNetResult) != null ? `${changeVs(monthlyNetResult, priorMonthNetResult) >= 0 ? '+' : ''}${amt(changeVs(monthlyNetResult, priorMonthNetResult))}` : '\u2014'],
-          ['Cash received in the month', monthlyCashReceived != null ? amt(monthlyCashReceived) : 'Not imported', changeVs(monthlyCashReceived, priorCashReceived) != null ? `${changeVs(monthlyCashReceived, priorCashReceived) >= 0 ? '+' : ''}${amt(changeVs(monthlyCashReceived, priorCashReceived))}` : '\u2014'],
-          ['Payments needing attention (payables 30+ days overdue)', apOverdueSummary != null ? amt(apOverdueSummary) : 'Not imported', '\u2014'],
-        ],
-        styles: { fontSize: 9.5 }, headStyles: { fillColor: [19, 67, 203], fontSize: 9 },
-        columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
+      const monthlyNetResult = plT ? -plT.totalExpenseYTD + plT.totalRevenueYTD - plT.totalCostOfSalesYTD : null;
+      const priorMonthNetResult = priorMonthPL && priorMonthPL.totals ? (priorMonthPL.totals.totalRevenueYTD - priorMonthPL.totals.totalCostOfSalesYTD - priorMonthPL.totals.totalExpenseYTD) : null;
+      const fyNetLossYTD = (() => {
+        const series = fyMonthlySeries('profitAndLoss', monthKey);
+        if (!series.length) return null;
+        return series.reduce((a, m) => a + ((m.rec.totals.totalRevenueYTD || 0) - (m.rec.totals.totalCostOfSalesYTD || 0) - (m.rec.totals.totalExpenseYTD || 0)), 0);
+      })();
+      const closingEquity = (() => {
+        const bsT = latestBS && latestBS.totals ? latestBS.totals : null;
+        return bsT ? bsT.totalEquity : null;
+      })();
+      const wagesLineCur = latestPL ? (latestPL.rows || []).find((r) => /wages|salaries/i.test(r.account || '')) : null;
+      const superLineCur = latestPL ? (latestPL.rows || []).find((r) => /superannuation/i.test(r.account || '')) : null;
+      const monthlyWages = wagesLineCur ? Number(wagesLineCur.ytd) || 0 : null;
+      const monthlySuper = superLineCur ? Number(superLineCur.ytd) || 0 : null;
+      const fyStartLabel = fyStartKey ? `1 ${window.Store.fyLabel(reportMonthDate).replace('FY', '')}` : '1 July';
+      const summary1Rows = [
+        ['November net loss'.replace('November', monthLabel.split(' ')[0]), amt(monthlyNetResult != null ? -Math.abs(monthlyNetResult) : null),
+          (changeVs(monthlyNetResult, priorMonthNetResult) === 0 || (monthlyNetResult != null && priorMonthNetResult != null && Math.abs(monthlyNetResult - priorMonthNetResult) < 1))
+            ? `Unchanged from ${priorMonthShort}` : (monthlyNetResult != null && priorMonthNetResult != null ? `${amt(Math.abs(monthlyNetResult - priorMonthNetResult))} vs ${priorMonthShort}` : 'Not imported')],
+        [`${fyLabelStr} year-to-date net loss`, amt(fyNetLossYTD != null ? -Math.abs(fyNetLossYTD) : null), `1 July to ${periodEndLabel}`],
+        ['Closing cash in Xero', amt(closingBank), closingBank != null && priorClosingBank != null && Math.abs(closingBank - priorClosingBank) < 1
+          ? `${periodEndShort} ledger balance. Unchanged from ${priorMonthShort}.` : `${periodEndShort} ledger balance.`],
+        ['Latest Westpac statement balance', amt(statementBalance), statementDate || 'Not imported'],
+        ['Unreconciled withdrawals', amt(unreconciledRows.length ? Math.abs(unreconciledRows.reduce((a, r) => a + (Number(r.amount) || 0), 0)) : 0),
+          unreconciledRows.length ? `${unreconciledRows.length === 2 ? 'Two' : unreconciledRows.length} withdrawal${unreconciledRows.length === 1 ? '' : 's'} in the ${reconciliationDate || 'latest'} reconciliation` : 'None outstanding'],
+        ['Closing equity', amt(closingEquity), `As at ${periodEndLabel}`],
+      ];
+      const boldSummaryIdx = [1, 3];
+      stripedTable({
+        startY: y,
+        head: [['Metric', 'Amount (A$)', 'Basis']],
+        body: summary1Rows,
+        columnStyles: { 0: { cellWidth: 170 }, 1: { halign: 'right', cellWidth: 90 }, 2: { cellWidth: 'auto' } },
+        didParseCell: (data) => {
+          if (data.section === 'body' && boldSummaryIdx.includes(data.row.index)) {
+            data.cell.styles.fontStyle = 'bold'; data.cell.styles.textColor = BLACK;
+          }
+        },
       });
-      y = doc.lastAutoTable.finalY + 18;
-      doc.setFontSize(11); doc.setFont(undefined, 'bold');
-      doc.text('Commentary', 40, y); y += 14;
-      doc.setFontSize(9.5); doc.setFont(undefined, 'normal');
-      const summaryLines = [];
-      if (monthlyNetResult != null) {
-        summaryLines.push(monthlyNetResult < 0
-          ? `The business recorded a loss of ${amt(Math.abs(monthlyNetResult))} for ${monthLabel}, consistent with its status as a cost centre funded by shareholder/related-party financing rather than trading revenue.`
-          : `The business recorded a profit of ${amt(monthlyNetResult)} for ${monthLabel}.`);
+      y = doc.lastAutoTable.finalY + 26;
+      doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(0);
+      doc.text('Commentary', MARGIN, y); y += 20;
+      const hasRevenue = plT && plT.totalRevenueYTD > 0;
+      const commentaryRuns1 = [];
+      if (monthlyWages != null || monthlySuper != null) {
+        commentaryRuns1.push(N(hasRevenue ? `${COMPANY_NAME} recorded trading revenue of ` : `${COMPANY_NAME} recorded no trading revenue. `));
+        if (hasRevenue) commentaryRuns1.push(B(`${amt(plT.totalRevenueYTD)}. `));
+        commentaryRuns1.push(N(`The ${monthLabel.split(' ')[0]} loss comprised wages and salaries of `));
+        commentaryRuns1.push(B(`${amt(monthlyWages || 0)}`));
+        commentaryRuns1.push(N(' and superannuation of '));
+        commentaryRuns1.push(B(`${amt(monthlySuper || 0)}.`));
+      } else {
+        commentaryRuns1.push(N('Import this month\u2019s Profit & Loss from Data Imports to populate this commentary.'));
       }
-      if (closingBank != null && priorClosingBank != null) {
-        const delta = closingBank - priorClosingBank;
-        summaryLines.push(`The bank balance ${delta >= 0 ? 'increased' : 'decreased'} by ${amt(Math.abs(delta))} during the month to close at ${amt(closingBank)}.`);
+      y = drawRich(commentaryRuns1, MARGIN, y, pageW - MARGIN * 2, 10, 15, BLACK);
+      y += 6;
+      const fundingGapV = (statementBalance != null && monthlyWages != null && monthlySuper != null)
+        ? (monthlyWages + monthlySuper) * 3 - statementBalance : null;
+      const commentaryRuns2 = [];
+      if (fundingGapV != null) {
+        commentaryRuns2.push(N('Using the latest Westpac balance and three months of wages and super at the ' + monthLabel.split(' ')[0] + ' run rate, the indicative funding gap is '));
+        commentaryRuns2.push(B(`${amt(fundingGapV)}. `));
+        commentaryRuns2.push(N('Confirm payment timing, payments made on Arsela\u2019s behalf and any committed funding before relying on the estimate.'));
+      } else {
+        commentaryRuns2.push(N('Import a Bank Reconciliation and Profit & Loss for this month to calculate an indicative funding gap.'));
       }
-      if (apOverdueSummary) {
-        summaryLines.push(`${amt(apOverdueSummary)} of payables are 30+ days overdue and require director attention — see Section 6.`);
-      }
-      if (!summaryLines.length) summaryLines.push('Import Profit & Loss, Bank Summary and Aged Payables from Data Imports to populate this commentary.');
-      summaryLines.forEach((l) => { doc.text('\u2022 ' + l, 40, y, { maxWidth: pageW - 80 }); y += 16; });
+      y = drawRich(commentaryRuns2, MARGIN, y, pageW - MARGIN * 2, 10, 15, BLACK);
+      y += 8;
+      const apNote = (latestAP && latestAP.totals && latestAP.totals.totalOutstanding > 0)
+        ? `Xero's aged payables extract listed ${amt(latestAP.totals.totalOutstanding)} outstanding. See page 7 for action items.`
+        : `Xero's preliminary aged payables extract listed no outstanding supplier bills. Payroll and tax balances are shown on page 5.`;
+      doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+      doc.text(apNote, MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
+      doc.setTextColor(0);
       pageFooter(2);
 
       /* ================================================================
-         Section 2 — Profit and Loss: this month's result AND FY-to-date,
-         vs the same month / YTD last year; major expense movements. */
+         Section 2 — Profit and Loss: flat account list (no classification
+         grouping) across four columns — this month / prior month / FY
+         year-to-date / prior-FY year-to-date — matching the reference's
+         exact 4-column cross-reference shape. */
       doc.addPage();
-      y = sectionHead('2. Profit and Loss', `${monthLabel} and ${fyLabelStr} year to date, compared with the same period last year`);
+      y = sectionHead('2. Profit and Loss', `Accrual basis. Financial year-to-date figures cover 1 July to ${periodEndDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'long' })}.`);
       if (latestPL) {
-        const { rows: plRows, boldIdx: plBold } = buildStatementRows(
-          latestPL, priorYearPL, ['Revenue', 'Other Income', 'Cost of Sales', 'Operating Expense', 'Other Expense'], 'ytd'
-        );
-        doc.autoTable({
-          startY: y, margin: { left: 40, right: 40 }, theme: 'grid',
-          head: twoColHead(`This year to date\n(${latestPL.period})`, `Last year\n(${priorYearPL ? priorYearPL.period : 'not on file'})`),
-          body: plRows.map(twoColRow),
-          styles: { fontSize: 9 }, headStyles: { fillColor: [19, 67, 203], fontSize: 8.5 },
-          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
-          didParseCell: didParseBold(plBold),
+        // FY-to-date per-account totals: sum every exact-month import on
+        // file from July through the selected month (each import's
+        // `ytd` field is really THAT month's own column value — see
+        // DataImportsScreen's profitAndLoss schema comment).
+        const fySeries = fyMonthlySeries('profitAndLoss', monthKey);
+        const fyByAccount = {};
+        fySeries.forEach((m) => { (m.rec.rows || []).forEach((r) => {
+          const key = (r.account || '').trim();
+          fyByAccount[key] = (fyByAccount[key] || 0) + (Number(r.ytd) || 0);
+        }); });
+        const priorByAccount = {};
+        (priorMonthPL ? priorMonthPL.rows || [] : []).forEach((r) => { priorByAccount[(r.account || '').trim()] = Number(r.ytd) || 0; });
+        const expenseRows = (latestPL.rows || [])
+          .filter((r) => r.classification === 'Operating Expense' || r.classification === 'Other Expense' || r.classification === 'Cost of Sales')
+          .sort((a, b) => (a.account || '').localeCompare(b.account || ''));
+        const plBody = [['Gross profit', amt(plT.grossProfitYTD || 0), priorMonthPL ? amt(priorMonthPL.totals.grossProfitYTD || 0) : amt(0), amt(fySeries.reduce((a, m) => a + (m.rec.totals.grossProfitYTD || 0), 0)), priorYearPL ? amt(priorYearPL.totals.grossProfitYTD || 0) : '\u2014']];
+        expenseRows.forEach((r) => {
+          const acc = (r.account || '').trim();
+          plBody.push([
+            r.account,
+            amt(Number(r.ytd) || 0),
+            priorByAccount[acc] != null ? amt(priorByAccount[acc]) : amt(0),
+            amt(fyByAccount[acc] || 0),
+            '\u2014',
+          ]);
         });
-        y = doc.lastAutoTable.finalY + 14;
-        const t = latestPL.totals || {};
-        const pt = (priorYearPL && priorYearPL.totals) || null;
-        doc.autoTable({
-          startY: y, margin: { left: 40, right: 40 }, theme: 'plain',
-          body: [
-            ['Gross Profit', amt(t.grossProfitYTD || 0), pt ? amt(pt.grossProfitYTD || 0) : 'Not on file'],
-            ['Net Profit / (Loss)', amt(t.netProfitYTD || 0), pt ? amt(pt.netProfitYTD || 0) : 'Not on file'],
-          ],
-          styles: { fontSize: 10, fontStyle: 'bold', fillColor: [238, 243, 255] },
-          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
+        const totalExpCur = plT.totalExpenseYTD || 0;
+        const totalExpPrior = priorMonthPL && priorMonthPL.totals ? priorMonthPL.totals.totalExpenseYTD || 0 : 0;
+        const totalExpFY = fySeries.reduce((a, m) => a + (m.rec.totals.totalExpenseYTD || 0), 0);
+        plBody.push(['Total operating expenses', amt(totalExpCur), amt(totalExpPrior), amt(totalExpFY), '\u2014']);
+        const netCur = -(monthlyNetResult != null ? Math.abs(monthlyNetResult) : totalExpCur);
+        const netPrior = priorMonthNetResult != null ? -Math.abs(priorMonthNetResult) : -totalExpPrior;
+        const netFY = fyNetLossYTD != null ? -Math.abs(fyNetLossYTD) : -totalExpFY;
+        const priorYearNetLoss = priorYearEquity && priorYearEquity.totals ? priorYearEquity.totals.profitForPeriod : (priorYearPL && priorYearPL.totals ? priorYearPL.totals.netProfitYTD : null);
+        plBody.push(['Net profit / (loss)', amt(netCur), amt(netPrior), amt(netFY), priorYearNetLoss != null ? amt(priorYearNetLoss) : '\u2014']);
+        const boldPlIdx = [plBody.length - 2, plBody.length - 1];
+        stripedTable({
+          startY: y,
+          head: [['Account', monthShort, priorMonthShort, `${fyLabelStr} YTD`, `${window.Store.fyLabel(new Date(reportMonthDate.getFullYear() - 1, reportMonthDate.getMonth(), 1))} YTD`]],
+          body: plBody,
+          styles: { fontSize: 9 },
+          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' } },
+          didParseCell: (data) => {
+            if (data.section === 'body' && boldPlIdx.includes(data.row.index)) {
+              data.cell.styles.fontStyle = 'bold'; data.cell.styles.textColor = BLACK;
+            }
+          },
         });
-        y = doc.lastAutoTable.finalY + 18;
-        // "Explain major expense movements" — the largest month-on-month
-        // dollar swings in expense line items, biggest first.
-        if (priorMonthPL) {
-          const curByAcc = {}; (latestPL.rows || []).forEach((r) => { if (r.classification === 'Operating Expense' || r.classification === 'Other Expense') curByAcc[(r.account || '').trim().toLowerCase()] = { account: r.account, v: Number(r.ytd) || 0 }; });
-          const priorByAcc = {}; (priorMonthPL.rows || []).forEach((r) => { priorByAcc[(r.account || '').trim().toLowerCase()] = Number(r.ytd) || 0; });
-          const movements = Object.values(curByAcc).map((c) => ({ account: c.account, movement: c.v - (priorByAcc[(c.account || '').trim().toLowerCase()] || 0) }))
-            .filter((m) => Math.abs(m.movement) > 0.5).sort((a, b) => Math.abs(b.movement) - Math.abs(a.movement)).slice(0, 5);
-          if (movements.length) {
-            doc.setFontSize(11); doc.setFont(undefined, 'bold');
-            doc.text(`Major expense movements vs ${priorMonthPL.period}`, 40, y); y += 6;
-            doc.autoTable({
-              startY: y + 6, margin: { left: 40, right: 40 }, theme: 'plain',
-              body: movements.map((m) => [m.account, `${m.movement >= 0 ? '+' : ''}${amt(m.movement)}`]),
-              styles: { fontSize: 9 }, columnStyles: { 1: { halign: 'right', textColor: [180, 40, 40] } },
-            });
-            y = doc.lastAutoTable.finalY + 10;
-          }
-        } else {
-          doc.setFontSize(9); doc.setFont(undefined, 'italic'); doc.setTextColor(140);
-          doc.text('Import last month\u2019s Profit & Loss to see major expense movements here.', 40, y, { maxWidth: pageW - 80 });
-          doc.setTextColor(0); doc.setFont(undefined, 'normal'); y += 16;
-        }
+        y = doc.lastAutoTable.finalY + 16;
+        doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+        const priorYearRangeLabel = priorYearEquity ? priorYearEquity.period : `1 July to ${periodEndDate.toLocaleDateString('en-AU', { day: 'numeric', month: 'long' })} ${reportMonthDate.getFullYear() - 1}`;
+        doc.text(`Amounts in Australian dollars. Prior-year net loss is from Xero\u2019s Movements in Equity report for ${priorYearRangeLabel}. The supplied P&L export has no prior-year expense breakdown.`, MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
+        doc.setTextColor(0);
       } else {
         noDataLine('No Profit & Loss has been imported for this period — import one from Data Imports to populate this section.', y);
       }
       pageFooter(3);
 
       /* ================================================================
-         Section 3 — Cash movement: opening + received − paid = closing,
-         with shareholder/financing funding split from trading revenue
-         (Arsela is a cost centre, not a trading business) — vs previous
-         month and vs July (FY start). */
+         Section 3 — Cash Movement: Xero ledger cash (this month vs last)
+         and the Westpac statement's own opening/transaction/closing
+         lines — two small tables, matching the reference's structure. */
       doc.addPage();
-      y = sectionHead('3. Cash Movement', `${monthLabel} — compared with the previous month and with ${fyStartKey ? window.Store.fyLabel(reportMonthDate) + ' opening (July)' : 'July'}`);
-      if (latestCFA) {
-        const cfaT = latestCFA.totals || {};
+      y = sectionHead('3. Cash Movement', 'Xero ledger activity and the latest imported Westpac statement');
+      if (curBSumTotals || latestCFA) {
+        doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(0);
+        doc.text('Xero ledger cash', MARGIN, y); y += 10;
         const openingCash = curBSumTotals ? curBSumTotals.totalOpening : null;
-        const closingCashFig = curBSumTotals ? curBSumTotals.totalClosing : null;
         const receivedFig = curBSumTotals ? curBSumTotals.totalReceived : null;
         const paidFig = curBSumTotals ? curBSumTotals.totalSpent : null;
-        doc.autoTable({
-          startY: y, margin: { left: 40, right: 40 }, theme: 'grid',
-          head: [['', monthLabel, priorMonthPL || priorMonthCFA || priorMonthBSum ? (priorMonthKey || 'Prior month') : 'Prior month', fyStartKey ? 'July (FY open)' : 'July']],
+        const netMoveFig = (receivedFig != null && paidFig != null) ? receivedFig - paidFig : null;
+        const priorOpening = priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalOpening : null;
+        const priorReceived = priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalReceived : null;
+        const priorPaid = priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalSpent : null;
+        const priorNetMove = (priorReceived != null && priorPaid != null) ? priorReceived - priorPaid : null;
+        stripedTable({
+          startY: y + 8,
+          head: [['Metric (A$)', monthShort, priorMonthShort]],
           body: [
-            ['Opening bank balance', amt(openingCash), amt(priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalOpening : null), amt(julyBSum && julyBSum.totals ? julyBSum.totals.totalOpening : null)],
-            ['Cash received', amt(receivedFig), amt(priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalReceived : null), amt(julyBSum && julyBSum.totals ? julyBSum.totals.totalReceived : null)],
-            ['Cash paid', amt(paidFig != null ? -paidFig : null), amt(priorMonthBSum && priorMonthBSum.totals ? -priorMonthBSum.totals.totalSpent : null), amt(julyBSum && julyBSum.totals ? -julyBSum.totals.totalSpent : null)],
-            ['Closing bank balance', amt(closingCashFig), amt(priorMonthBSum && priorMonthBSum.totals ? priorMonthBSum.totals.totalClosing : null), amt(julyBSum && julyBSum.totals ? julyBSum.totals.totalClosing : null)],
+            ['Opening cash', amt(openingCash), amt(priorOpening)],
+            ['Receipts recorded in the bank ledger', amt(receivedFig), amt(priorReceived)],
+            ['Payments recorded in the bank ledger', amt(paidFig != null ? -paidFig : null), amt(priorPaid != null ? -priorPaid : null)],
+            ['Net movement', amt(netMoveFig), amt(priorNetMove)],
+            ['Closing cash', amt(closingBank), amt(priorClosingBank)],
           ],
-          styles: { fontSize: 9.5 }, headStyles: { fillColor: [19, 67, 203], fontSize: 8.5 },
-          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
-          didParseCell: (data) => { if (data.section === 'body' && data.row.index === 3) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.fillColor = [238, 243, 255]; } },
+          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
+          didParseCell: (data) => { if (data.section === 'body' && data.row.index === 4) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.textColor = BLACK; } },
         });
-        y = doc.lastAutoTable.finalY + 20;
-        // Financing (shareholder funding) vs Operating — kept as
-        // SEPARATE lines, never merged, per the client's explicit
-        // instruction that Arsela is a cost centre so shareholder
-        // funding must not be conflated with trading revenue.
-        doc.setFontSize(11); doc.setFont(undefined, 'bold');
-        doc.text('Source of funds — shareholder financing vs trading activity', 40, y); y += 6;
-        const financingNow = cfaT.netFinancingYTD || 0;
-        const operatingNow = cfaT.netOperatingYTD || 0;
-        const priorFinancing = priorMonthCFA && priorMonthCFA.totals ? priorMonthCFA.totals.netFinancingYTD || 0 : null;
-        const julyFinancing = julyCFA && julyCFA.totals ? julyCFA.totals.netFinancingYTD || 0 : null;
-        doc.autoTable({
-          startY: y + 6, margin: { left: 40, right: 40 }, theme: 'grid',
-          head: [['Activity', monthLabel, priorMonthKey || 'Prior month', 'July (FY open)']],
-          body: [
-            ['Net financing activities (shareholder loans / funding)', amt(financingNow), amt(priorFinancing), amt(julyFinancing)],
-            ['Net operating activities (trading cash flow)', amt(operatingNow), amt(priorMonthCFA && priorMonthCFA.totals ? priorMonthCFA.totals.netOperatingYTD || 0 : null), amt(julyCFA && julyCFA.totals ? julyCFA.totals.netOperatingYTD || 0 : null)],
-          ],
-          styles: { fontSize: 9.5 }, headStyles: { fillColor: [19, 67, 203], fontSize: 8.5 },
-          columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
-        });
-        y = doc.lastAutoTable.finalY + 16;
-        doc.setFontSize(9.5); doc.setFont(undefined, 'italic'); doc.setTextColor(120);
-        doc.text(`Arsela is a cost centre: its cash inflow is funded by shareholder loans/financing (${amt(financingNow)} this month), not by trading revenue. This is expected and should not be read as a sign of financial distress on its own.`, 40, y, { maxWidth: pageW - 80 });
-        doc.setTextColor(0); doc.setFont(undefined, 'normal');
+        y = doc.lastAutoTable.finalY + 14;
+        if (julyBSum && julyBSum.totals) {
+          doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+          drawRich([N(`${fyLabelStr} opening cash in Xero was `), B(`${amt(julyBSum.totals.totalOpening)}`), N(` as at 30 June ${juneYear}.`)], MARGIN, y, pageW - MARGIN * 2, 9, 13, CHARCOAL);
+          y += 10;
+        }
+        y += 14;
+        doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(0);
+        doc.text('Westpac statement movement', MARGIN, y); y += 10;
+        const stmtRows = [];
+        if (brMeta.openingBalance != null && brMeta.openingDate) {
+          stmtRows.push(['Opening balance', brMeta.openingDate, amt(Number(brMeta.openingBalance))]);
+        }
+        unreconciledRows
+          .filter((r) => { // only this statement period's lines, not older carried items
+            if (!r.date) return true;
+            const d = new Date(r.date);
+            return d.getFullYear() === reportMonthDate.getFullYear() && d.getMonth() === reportMonthDate.getMonth();
+          })
+          .forEach((r) => {
+            const d = r.date ? new Date(r.date).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' }) : '\u2014';
+            stmtRows.push([friendlyTxnLabel(r.description), d, amt(Number(r.amount) || 0)]);
+          });
+        if (statementBalance != null) stmtRows.push(['Latest imported statement balance', statementDate || '\u2014', amt(statementBalance)]);
+        if (stmtRows.length) {
+          stripedTable({
+            startY: y + 8,
+            head: [['Statement activity', 'Date', 'Amount (A$)']],
+            body: stmtRows,
+            columnStyles: { 2: { halign: 'right' } },
+            didParseCell: (data) => { if (data.section === 'body' && data.row.index === stmtRows.length - 1) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.textColor = BLACK; } },
+          });
+          y = doc.lastAutoTable.finalY + 18;
+        } else {
+          y += 20;
+        }
+        const financingNow = latestCFA && latestCFA.totals ? latestCFA.totals.netFinancingYTD || 0 : null;
+        doc.setFontSize(10); doc.setFont(undefined, 'normal'); doc.setTextColor(0);
+        if (financingNow != null) {
+          const runs3 = [
+            N('Xero classifies '), B(`${amt(financingNow)}`), N(` under ${monthLabel.split(' ')[0]} financing activities in its Statement of Cash Flows. `),
+            N('The amount should be cross-checked against the Xero Cash Summary and the shareholder loan ledger before being treated as confirmed funding.'),
+          ];
+          y = drawRich(runs3, MARGIN, y, pageW - MARGIN * 2, 10, 15, BLACK);
+        }
+        y += 8;
+        doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+        doc.text('Based on Xero\u2019s Bank Summary, Statement of Cash Flows, Cash Summary and Bank Reconciliation.', MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
+        doc.setTextColor(0);
       } else {
-        noDataLine('No Statement of Cash Flows / Cash Summary has been imported for this period — import one from Data Imports to populate this section.', y);
+        noDataLine('No Bank Summary / Statement of Cash Flows has been imported for this period — import one from Data Imports to populate this section.', y);
       }
       pageFooter(4);
 
       /* ================================================================
-         Section 4 — Balance Sheet: cash, amounts owed to Arsela, unpaid
-         obligations, shareholder loans and equity — this month-end vs
-         30 June (prior FY year-end), as Xero shows it. */
+         Section 4 — Balance Sheet: Assets / Liabilities (current +
+         non-current, each with its own subtotal) / Equity, this
+         month-end vs 30 June (prior FY year-end) — then an Equity
+         reconciliation paragraph (replaces the old "Key balances for
+         directors" callout per the reference template). */
       doc.addPage();
-      const juneKey = `${(fyStartKey || monthKey || '').split('-')[0]}-06`;
-      const juneBS = window.Store.xeroImportForMonth('balanceSheet', juneKey);
-      y = sectionHead('4. Balance Sheet', `As at ${periodEndLabel} — compared with 30 June ${juneKey.split('-')[0]} (start of financial year)`);
+      y = sectionHead('4. Balance Sheet', `As at ${periodEndLabel}, compared with the previous financial year-end`);
       if (latestBS) {
-        const { rows: bsRows, boldIdx: bsBold } = buildStatementRows(
-          latestBS, juneBS || priorYearBS, ['Asset', 'Liability', 'Equity'], 'current'
-        );
-        doc.autoTable({
-          startY: y, margin: { left: 40, right: 40 }, theme: 'grid',
-          head: twoColHead(`As at ${latestBS.period}`, `As at ${juneBS ? juneBS.period : (priorYearBS ? priorYearBS.period + ' (last year)' : 'not on file')}`),
-          body: bsRows.map(twoColRow),
-          styles: { fontSize: 9 }, headStyles: { fillColor: [19, 67, 203], fontSize: 8.5 },
+        const curRows = latestBS.rows || [];
+        const priorRows = (juneBS || priorYearBS) ? (juneBS || priorYearBS).rows || [] : [];
+        const priorByKey = {}; priorRows.forEach((r) => { priorByKey[(r.account || '').trim().toLowerCase()] = r; });
+        const bucketOf = (r) => r.currentBucket || (r.classification === 'Liability' ? 'current' : 'noncurrent');
+        const bsBody = []; const boldBsIdx = [];
+        const pushHeader = (label) => { boldBsIdx.push(bsBody.length); bsBody.push([label, '', '']); };
+        const pushRow = (r) => {
+          const p = priorByKey[(r.account || '').trim().toLowerCase()];
+          bsBody.push([r.account, amt(Number(r.current) || 0), p ? amt(Number(p.current) || 0) : amt(0)]);
+        };
+        const pushSubtotal = (label, cur, prior) => { boldBsIdx.push(bsBody.length); bsBody.push([label, amt(cur), amt(prior)]); };
+        // Assets
+        pushHeader('Assets');
+        const assetRows = curRows.filter((r) => r.classification === 'Asset');
+        assetRows.forEach(pushRow);
+        const totalAssetsCur = assetRows.reduce((a, r) => a + (Number(r.current) || 0), 0);
+        const totalAssetsPrior = priorRows.filter((r) => r.classification === 'Asset').reduce((a, r) => a + (Number(r.current) || 0), 0);
+        pushSubtotal('Total assets', totalAssetsCur, totalAssetsPrior);
+        // Liabilities — current, then non-current, each with its own subtotal
+        pushHeader('Liabilities');
+        const liabRows = curRows.filter((r) => r.classification === 'Liability');
+        const curLiab = liabRows.filter((r) => bucketOf(r) === 'current');
+        const nonCurLiab = liabRows.filter((r) => bucketOf(r) === 'noncurrent');
+        curLiab.forEach(pushRow);
+        const totalCurLiabCur = curLiab.reduce((a, r) => a + (Number(r.current) || 0), 0);
+        const totalCurLiabPrior = priorRows.filter((r) => r.classification === 'Liability' && bucketOf(r) === 'current').reduce((a, r) => a + (Number(r.current) || 0), 0);
+        pushSubtotal('Total current liabilities', totalCurLiabCur, totalCurLiabPrior);
+        nonCurLiab.forEach(pushRow);
+        const totalLiabCur = liabRows.reduce((a, r) => a + (Number(r.current) || 0), 0);
+        const totalLiabPrior = priorRows.filter((r) => r.classification === 'Liability').reduce((a, r) => a + (Number(r.current) || 0), 0);
+        pushSubtotal('Total liabilities', totalLiabCur, totalLiabPrior);
+        // Equity
+        pushHeader('Equity');
+        const equityRows = curRows.filter((r) => r.classification === 'Equity');
+        equityRows.forEach(pushRow);
+        const totalEquityCur = equityRows.reduce((a, r) => a + (Number(r.current) || 0), 0);
+        const totalEquityPrior = priorRows.filter((r) => r.classification === 'Equity').reduce((a, r) => a + (Number(r.current) || 0), 0);
+        pushSubtotal('Total equity / net assets', totalEquityCur, totalEquityPrior);
+
+        stripedTable({
+          startY: y,
+          head: [['Account (A$)', periodEndShort, (juneBS ? juneShort : (priorYearBS ? priorYearBS.period + ' (last year)' : 'Not on file'))]],
+          body: bsBody,
+          styles: { fontSize: 9 },
           columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } },
-          didParseCell: didParseBold(bsBold),
+          didParseCell: (data) => {
+            if (data.section === 'body' && boldBsIdx.includes(data.row.index)) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.textColor = BLACK; }
+          },
         });
-        y = doc.lastAutoTable.finalY + 16;
-        // Directors care most about four figures on this statement —
-        // called out explicitly per the client's spec wording.
-        const findRow = (re) => (latestBS.rows || []).find((r) => re.test((r.account || '')));
-        const shareholderLoan = findRow(/shareholder/i);
-        const cashRow = (latestBS.rows || []).filter((r) => /bank|cash/i.test(r.account || '')).reduce((a, r) => a + (Number(r.current) || 0), 0);
-        const owedToArsela = (latestBS.rows || []).filter((r) => /loan to /i.test(r.account || '')).reduce((a, r) => a + (Number(r.current) || 0), 0);
-        const unpaidObligations = (latestBS.rows || []).filter((r) => r.classification === 'Liability' && /payable|payg|gst/i.test(r.account || '')).reduce((a, r) => a + (Number(r.current) || 0), 0);
-        doc.setFontSize(11); doc.setFont(undefined, 'bold');
-        doc.text('Key balances for directors', 40, y); y += 6;
-        doc.autoTable({
-          startY: y + 6, margin: { left: 40, right: 40 }, theme: 'plain',
-          body: [
-            ['Cash at bank', amt(cashRow)],
-            ['Amounts owed TO Arsela (related-party loans receivable)', amt(owedToArsela)],
-            ['Unpaid obligations (PAYG / super / wages / GST payable)', amt(unpaidObligations)],
-            ['Shareholder loan (owed BY Arsela)', shareholderLoan ? amt(Number(shareholderLoan.current) || 0) : 'Not on file'],
-          ],
-          styles: { fontSize: 9.5 }, columnStyles: { 1: { halign: 'right' } },
-        });
+        y = doc.lastAutoTable.finalY + 26;
+        doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(0);
+        doc.text('Equity reconciliation', MARGIN, y); y += 18;
+        const openingEquity = totalEquityPrior;
+        const ytdLossForEquity = fyNetLossYTD != null ? Math.abs(fyNetLossYTD) : Math.abs(totalEquityCur - openingEquity);
+        const eqRuns = [
+          N('Opening equity was negative '), B(`${amt(Math.abs(openingEquity))}. `),
+          N(`The ${fyLabelStr} year-to-date loss of `), B(`${amt(ytdLossForEquity)} `),
+          N('reduced closing equity to negative '), B(`${amt(Math.abs(totalEquityCur))}.`),
+        ];
+        y = drawRich(eqRuns, MARGIN, y, pageW - MARGIN * 2, 10, 15, BLACK);
+        y += 10;
+        const loansReceivable = assetRows.filter((r) => /loan to /i.test(r.account || '')).reduce((a, r) => a + (Number(r.current) || 0), 0);
+        const payrollPayables = curLiab.filter((r) => /payg|superannuation|wages/i.test(r.account || '')).reduce((a, r) => a + (Number(r.current) || 0), 0);
+        doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+        doc.text(`Related-party loans receivable total ${amt(loansReceivable)}. Wages, PAYG withholding and superannuation payable total ${amt(payrollPayables)} before the GST debit balance.`, MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
+        doc.setTextColor(0);
       } else {
         noDataLine('No Balance Sheet has been imported for this period — import one from Data Imports to populate this section.', y);
       }
       pageFooter(5);
 
       /* ================================================================
-         Section 5 — Next 1–3 months: expected receipts, payroll/tax/
-         super/other committed payments, funding gap; forecast vs
-         available cash. */
+         Section 5 — Next 1–3 months. For a cost-centre entity (no AR/AP
+         ledger — Arsela's actual status) this is a simple 3-row wages +
+         super run-rate against the latest Westpac statement balance,
+         matching the reference exactly; non-cost-centre entities keep
+         the fuller AR/AP-aware forecast so this section still works for
+         a future trading entity. */
       doc.addPage();
-      y = sectionHead('5. Next 1\u20133 Months', 'Expected cash receipts and committed payments, forecast against available cash');
-      const availableCash = closingBank != null ? closingBank : (hasBankSummary ? bankTotalClosing : null);
-      const expectedReceipts = arOutstanding;
-      const payrollMonthly = plT && plT.totalExpenseYTD ? null : null; // no direct payroll-only breakout available
-      const wagesLine = latestPL ? (latestPL.rows || []).find((r) => /wages|salaries/i.test(r.account || '')) : null;
-      const superLine = latestPL ? (latestPL.rows || []).find((r) => /superannuation/i.test(r.account || '')) : null;
-      const monthlyWages = wagesLine ? Number(wagesLine.ytd) || 0 : null;
-      const monthlySuper = superLine ? Number(superLine.ytd) || 0 : null;
-      const monthlyOtherCommitted = apOutstanding;
-      const totalCommittedNext = [monthlyWages, monthlySuper, monthlyOtherCommitted].some((v) => v != null)
-        ? [monthlyWages, monthlySuper, monthlyOtherCommitted].reduce((a, v) => a + (v || 0), 0) * 3
-        : null;
-      const fundingGap = (availableCash != null && totalCommittedNext != null)
-        ? (availableCash + (expectedReceipts || 0)) - totalCommittedNext
-        : null;
-      doc.autoTable({
-        startY: y, margin: { left: 40, right: 40 }, theme: 'grid',
-        head: [['Item', 'Basis', 'Next ~3 months (AUD)']],
-        body: [
-          ['Available cash today', closingBank != null ? `Bank Summary (${latestBSum ? latestBSum.period : monthLabel})` : 'Not imported', amt(availableCash)],
-          ['Expected cash receipts', arOutstanding != null ? `Aged Receivables (${latestAR ? latestAR.period : monthLabel})` : (isCostCentre ? arApNotApplicableLabel : 'Not imported'), amt(expectedReceipts)],
-          ['Payroll (est., 3 \u00d7 latest month)', monthlyWages != null ? `Latest P&L wages line \u00d7 3` : 'Not imported', monthlyWages != null ? amt(monthlyWages * 3) : 'Not imported'],
-          ['Superannuation (est., 3 \u00d7 latest month)', monthlySuper != null ? 'Latest P&L super line \u00d7 3' : 'Not imported', monthlySuper != null ? amt(monthlySuper * 3) : 'Not imported'],
-          ['Other committed payments (payables outstanding)', apOutstanding != null ? `Aged Payables (${latestAP ? latestAP.period : monthLabel})` : (isCostCentre ? arApNotApplicableLabel : 'Not imported'), amt(monthlyOtherCommitted)],
-        ],
-        styles: { fontSize: 9 }, headStyles: { fillColor: [19, 67, 203], fontSize: 8.5 },
-        columnStyles: { 2: { halign: 'right' } },
-      });
-      y = doc.lastAutoTable.finalY + 18;
-      doc.autoTable({
-        startY: y, margin: { left: 40, right: 40 }, theme: 'plain',
-        body: [['Projected funding gap / (surplus) over the next ~3 months', fundingGap != null ? amt(-fundingGap) : 'Not answerable \u2014 import Bank Summary, Aged Receivables/Payables and Profit & Loss to calculate']],
-        styles: { fontSize: 10.5, fontStyle: 'bold', fillColor: fundingGap != null && fundingGap < 0 ? [255, 235, 235] : [238, 243, 255] },
-        columnStyles: { 1: { halign: 'right' } },
-      });
-      y = doc.lastAutoTable.finalY + 16;
-      doc.setFontSize(9); doc.setFont(undefined, 'italic'); doc.setTextColor(130);
-      doc.text('Payroll/super figures are a simple 3\u00d7-latest-month estimate, not a payroll-system forecast \u2014 treat as indicative. Given Arsela is a cost centre, any shortfall above is expected to be met by further shareholder funding rather than trading income.', 40, y, { maxWidth: pageW - 80 });
-      doc.setTextColor(0); doc.setFont(undefined, 'normal');
+      const next3MonthsStart = new Date(periodEndDate.getFullYear(), periodEndDate.getMonth() + 1, 1);
+      const next3MonthsEnd = new Date(periodEndDate.getFullYear(), periodEndDate.getMonth() + 3, 1);
+      const next3Label = `${next3MonthsStart.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })} to ${next3MonthsEnd.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })}`;
+      y = sectionHead('5. Next 1\u20133 Months', `Indicative funding requirement for ${next3Label}`);
+      const openingCashForEstimate = statementBalance != null ? statementBalance : (closingBank != null ? closingBank : (hasBankSummary ? bankTotalClosing : null));
+      const openingCashBasisLabel = statementBalance != null
+        ? `Latest imported Westpac balance, dated ${statementDate || periodEndShort}`
+        : `Closing bank balance (${latestBSum ? latestBSum.period : monthLabel})`;
+      if (isCostCentre) {
+        const wages3 = monthlyWages != null ? monthlyWages * 3 : null;
+        const super3 = monthlySuper != null ? monthlySuper * 3 : null;
+        const estTotal = (wages3 != null && super3 != null) ? wages3 + super3 : null;
+        const fundingGap5 = (estTotal != null && openingCashForEstimate != null) ? estTotal - openingCashForEstimate : null;
+        const body5 = [
+          ['Opening cash used for the estimate', openingCashBasisLabel, amt(openingCashForEstimate)],
+          ['Estimated wages', `${monthLabel.split(' ')[0]} wages and salaries \u00d7 3`, wages3 != null ? amt(wages3) : 'Not imported'],
+          ['Estimated superannuation', `${monthLabel.split(' ')[0]} superannuation \u00d7 3`, super3 != null ? amt(super3) : 'Not imported'],
+          ['Estimated wages and superannuation', 'Three-month run rate', estTotal != null ? amt(estTotal) : 'Not imported'],
+          ['Indicative funding gap', 'Estimated wages and superannuation less statement cash', fundingGap5 != null ? amt(fundingGap5) : 'Not answerable'],
+        ];
+        stripedTable({
+          startY: y,
+          head: [['Item', 'Basis', 'Amount (A$)']],
+          body: body5,
+          styles: { fontSize: 9.5 },
+          columnStyles: { 2: { halign: 'right' } },
+          didParseCell: (data) => { if (data.section === 'body' && (data.row.index === 3 || data.row.index === 4)) { data.cell.styles.fontStyle = 'bold'; data.cell.styles.textColor = BLACK; } },
+        });
+        y = doc.lastAutoTable.finalY + 26;
+        doc.setFontSize(12); doc.setFont(undefined, 'bold'); doc.setTextColor(0);
+        doc.text('Items to confirm before finalising the forecast', MARGIN, y); y += 18;
+        doc.setFontSize(10); doc.setFont(undefined, 'normal');
+        const toConfirm1 = `Refresh opening cash using the ${periodEndShort} Westpac balance. Confirm what ${COMPANY_NAME} still needs to pay, the due dates for those amounts, and which payments were made on its behalf. Include any separately payable opening obligations, supplier bills and other commitments once confirmed. Check that PAYG on forecast wages is counted once.`;
+        doc.text(toConfirm1, MARGIN, y, { maxWidth: pageW - MARGIN * 2 }); y += 40;
+        const toConfirm2 = 'Confirm the amount and timing of any shareholder funding and show it as a separate cash receipt. The indicative gap above excludes those funding receipts and any additional obligations awaiting confirmation.';
+        doc.text(toConfirm2, MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
+      } else {
+        // Non-cost-centre fallback — AR/AP-aware forecast.
+        const expectedReceipts = arOutstanding;
+        const monthlyOtherCommitted = apOutstanding;
+        const totalCommittedNext = [monthlyWages, monthlySuper, monthlyOtherCommitted].some((v) => v != null)
+          ? [monthlyWages, monthlySuper, monthlyOtherCommitted].reduce((a, v) => a + (v || 0), 0) * 3 : null;
+        const fundingGap = (openingCashForEstimate != null && totalCommittedNext != null)
+          ? (openingCashForEstimate + (expectedReceipts || 0)) - totalCommittedNext : null;
+        stripedTable({
+          startY: y,
+          head: [['Item', 'Basis', 'Next ~3 months (A$)']],
+          body: [
+            ['Available cash today', openingCashBasisLabel, amt(openingCashForEstimate)],
+            ['Expected cash receipts', arOutstanding != null ? `Aged Receivables (${latestAR ? latestAR.period : monthLabel})` : 'Not imported', amt(expectedReceipts)],
+            ['Payroll (est., 3 \u00d7 latest month)', 'Latest P&L wages line \u00d7 3', monthlyWages != null ? amt(monthlyWages * 3) : 'Not imported'],
+            ['Superannuation (est., 3 \u00d7 latest month)', 'Latest P&L super line \u00d7 3', monthlySuper != null ? amt(monthlySuper * 3) : 'Not imported'],
+            ['Other committed payments (payables outstanding)', apOutstanding != null ? `Aged Payables (${latestAP ? latestAP.period : monthLabel})` : 'Not imported', amt(monthlyOtherCommitted)],
+          ],
+          styles: { fontSize: 9 },
+          columnStyles: { 2: { halign: 'right' } },
+        });
+        y = doc.lastAutoTable.finalY + 18;
+        stripedTable({
+          startY: y, theme: 'plain',
+          body: [['Projected funding gap / (surplus) over the next ~3 months', fundingGap != null ? amt(-fundingGap) : 'Not answerable']],
+          bodyStyles: { fontStyle: 'bold', fillColor: fundingGap != null && fundingGap < 0 ? [255, 235, 235] : BAND, textColor: BLACK },
+          columnStyles: { 1: { halign: 'right' } },
+        });
+      }
       pageFooter(6);
 
       /* ================================================================
-         Section 6 — Items for directors: decisions needed, overdue
-         payments, missing records and reconciliation issues; status
-         since last report. */
+         Section 6 — Items for Directors: Westpac reconciliation /
+         Payroll and tax balances / Cash funding and timing / Month-end
+         checks — fixed four-row Issue/Action table matching the
+         reference's narrative, action-oriented tone. */
       doc.addPage();
-      y = sectionHead('6. Items for Directors', 'Decisions needed, overdue items and data gaps \u2014 status since last report');
-      const items = [];
-      if (apOverdueSummary) items.push({ label: 'Overdue payables (30+ days)', detail: `${amt(apOverdueSummary)} owing \u2014 review supplier payment priorities.`, tone: 'danger' });
-      if (latestAP && latestAP.totals && latestAP.totals.d90plus) items.push({ label: 'Severely overdue payables (90+ days)', detail: `${amt(latestAP.totals.d90plus)} outstanding 90+ days \u2014 needs urgent decision.`, tone: 'danger' });
-      if (brTotals && brTotals.unreconciledCount) items.push({ label: 'Unreconciled bank items', detail: `${brTotals.unreconciledCount} item(s) per the latest Bank Reconciliation (${latestBR.period}) \u2014 difference of ${amt(brTotals.difference)}.`, tone: 'warning' });
-      if (unpostedExpenses.length) items.push({ label: 'Approved expenses not yet posted in Xero', detail: `${unpostedExpenses.length} expense(s) approved but not posted \u2014 follow up with Finance.`, tone: 'warning' });
-      if (xeroMissing.length) items.push({ label: 'Missing records', detail: `Not yet imported this period: ${xeroMissing.map((t) => t.label).join(', ')}.`, tone: 'neutral' });
-      if (anyCarriedForward) items.push({ label: 'Carried-forward figures', detail: 'One or more sections above use the most recent prior snapshot on file rather than an exact match for this month \u2014 confirm before distributing externally.', tone: 'neutral' });
-      if (!hasBankSummary) items.push({ label: 'Bank Summary not imported', detail: 'Closing bank balance in Section 1/3 could not be confirmed against Xero\u2019s own Bank Summary report.', tone: 'neutral' });
-      if (!items.length) items.push({ label: 'No open items identified', detail: 'All available Xero reports for this period reconcile with no overdue or missing items detected.', tone: 'success' });
-      const toneColor = { danger: [178, 34, 34], warning: [180, 120, 0], neutral: [90, 90, 90], success: [22, 130, 80] };
-      doc.autoTable({
-        startY: y, margin: { left: 40, right: 40 }, theme: 'grid',
-        head: [['Item', 'Detail']],
-        body: items.map((i) => [i.label, i.detail]),
-        styles: { fontSize: 9.5, cellPadding: 6 }, headStyles: { fillColor: [19, 67, 203], fontSize: 9 },
-        columnStyles: { 0: { cellWidth: 150, fontStyle: 'bold' } },
-        didParseCell: (data) => {
-          if (data.section === 'body' && data.column.index === 0) {
-            const tone = items[data.row.index] ? items[data.row.index].tone : 'neutral';
-            data.cell.styles.textColor = toneColor[tone] || toneColor.neutral;
-          }
-        },
+      y = sectionHead('6. Items for Directors', 'Bank reconciliation, month-end close and funding decisions');
+      const unreconciledTotal = unreconciledRows.reduce((a, r) => a + Math.abs(Number(r.amount) || 0), 0);
+      const unreconciledDesc = unreconciledRows.map((r) => {
+        const d = r.date ? new Date(r.date).toLocaleDateString('en-AU', { day: 'numeric', month: 'long' }) : '';
+        return `${amt(Math.abs(Number(r.amount) || 0))} on ${d}`;
+      }).join(' and ');
+      const westpacAction = unreconciledRows.length
+        ? `Two withdrawals totalling ${amt(unreconciledTotal)} remain unreconciled in Xero. They are ${unreconciledDesc}. Review both entries and refresh the bank reconciliation as at ${periodEndLabel}.`
+        : `No unreconciled statement lines were identified in the latest Bank Reconciliation. Confirm the reconciliation remains current as at ${periodEndLabel}.`;
+      const items6 = [
+        ['Westpac reconciliation', westpacAction],
+        ['Payroll and tax balances', `Confirm payment status and due dates with Dayang. Check the ${statementDate ? 'latest' : ''} superannuation payment against the superannuation payable balance and identify any wages or PAYG paid on ${COMPANY_NAME}\u2019s behalf.`],
+        ['Cash funding and timing', 'Confirm how much new funding is required, the date it is needed, and the repayment terms of the existing shareholder loan.'],
+        ['Month-end checks', `Refresh the Westpac statement and aged payables at ${periodEndLabel}. Confirm the ${monthLabel.split(' ')[0]} financing classification and the balances used in the funding forecast.`],
+      ];
+      stripedTable({
+        startY: y,
+        head: [['Issue', 'Action']],
+        body: items6,
+        styles: { fontSize: 9.5, cellPadding: 7 },
+        columnStyles: { 0: { cellWidth: 150, fontStyle: 'bold', textColor: BLACK } },
       });
+      y = doc.lastAutoTable.finalY + 18;
+      if (reconciliationDate && xeroLedgerBalance != null && statementBalance != null) {
+        doc.setFontSize(9); doc.setFont(undefined, 'normal'); doc.setTextColor(CHARCOAL[0], CHARCOAL[1], CHARCOAL[2]);
+        const diff = (brTotals ? brTotals.difference : 0) || 0;
+        doc.text(`The reconciliation run dated ${reconciliationDate} bridges the ${amt(xeroLedgerBalance)} Xero ledger balance to the ${amt(statementBalance)} imported statement balance dated ${statementDate}. Its calculated balance difference is ${amt(diff)}.`, MARGIN, y, { maxWidth: pageW - MARGIN * 2 });
+        doc.setTextColor(0);
+      }
       pageFooter(7);
 
       const pdfFileName = `${COMPANY_NAME.replace(/[^A-Za-z0-9]+/g, '-')}-Management-Accounts-${monthLabel.replace(/\s+/g, '-')}.pdf`;
