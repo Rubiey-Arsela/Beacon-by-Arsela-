@@ -104,7 +104,20 @@
 
     const submit = (asDraft) => {
       setSubmitting(true);
-      const fy = 'FY' + String(new Date(startDate || '2027-01-01').getFullYear()).slice(-2);
+      const fy = window.Store.fyLabel(new Date(startDate || window.Store.today()));
+      // ---- 2026-11-28 fix (client report: "creating a budget invents
+      // data" -- the wizard's own collected line categories (Step 2)
+      // and approvers (Step 3) were silently discarded on submit, and
+      // BudgetDetailScreen then rendered a hardcoded 6-item demo
+      // template with named vendors (ProConst, Marintek, Digital
+      // Arsela, BCG) the user never entered). Both are now passed
+      // straight through to addBudget() as real fields on the record,
+      // so BudgetDetailScreen can render exactly what was entered here
+      // -- nothing more, nothing fabricated.
+      const lineItems = lineCats.map((l) => ({
+        cat: l.c, vendor: '—', tone: 'blue',
+        planned: Math.round(totalNum * l.pct), committed: 0, actual: 0,
+      }));
       const record = window.Store.addBudget({
         name: name.trim(),
         owner: (window.Store.getCurrentUser() && window.Store.getCurrentUser().name) || 'Unknown',
@@ -115,7 +128,28 @@
         allocated: totalNum,
         capex: type === 'CAPEX',
         status: asDraft ? 'draft' : 'active',
+        lineItems,
+        approvers,
       });
+      // ---- 2026-11-28 fix (client report: "'Submit for approval'
+      // doesn't -- the wizard collects 3 approvers then saves the
+      // budget as Active with zero approval records anywhere"). When
+      // actually submitting (not saving a draft), create a real
+      // pending approval record via the new Store.addApproval() so the
+      // Approvals screen, pending-approvals count and notifications
+      // all see it -- a budget can no longer claim to be "submitted
+      // for approval" while no approval record exists anywhere.
+      if (!asDraft && approvers.length) {
+        window.Store.addApproval({
+          title: `${name.trim()} — budget approval`,
+          requester: (window.Store.getCurrentUser() && window.Store.getCurrentUser().name) || 'Unknown',
+          amount: totalNum,
+          dept,
+          budgetId: record.id,
+          approverChain: approvers.map((a) => a.name),
+          currentApprover: approvers[0].name,
+        });
+      }
       setTimeout(() => window.Router.go('/budgets/' + record.id), 250);
     };
 

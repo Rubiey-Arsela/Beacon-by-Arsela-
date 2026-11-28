@@ -735,6 +735,30 @@
       setState({ approvals: state.approvals.filter((a) => a.id !== id) });
       if (item) toast(`Withdrawn: ${item.title}`, 'warning');
     },
+    /** Creates a new pending approval record. Any caller (budget
+        submission, expense submission, etc.) should use this instead
+        of pushing directly into state.approvals, so every approval
+        record has a consistent shape and audit fields. */
+    addApproval(a) {
+      const id = 'APR-' + Math.floor(3100 + Math.random() * 900);
+      const requester = Store.getCurrentUser();
+      const record = {
+        id,
+        status: 'pending',
+        note: null,
+        decidedBy: null,
+        decidedByEmail: null,
+        decidedAt: null,
+        requester: (requester && requester.name) || 'Unknown',
+        requestedAt: new Date().toISOString(),
+        when: 'Just now',
+        urgent: false,
+        ...a,
+      };
+      setState({ approvals: [record, ...state.approvals] });
+      toast(`Submitted for approval: ${record.title || id}`, 'success');
+      return record;
+    },
 
     // ---- expenses ----
     addExpense(exp) {
@@ -756,7 +780,15 @@
     // ---- budgets ----
     addBudget(b) {
       const id = 'BUD-' + Math.floor(2700 + Math.random() * 90);
-      const record = { id, spent: 0, status: 'draft', ...b };
+      // ---- 2026-11-28 fix (client report: "creating a budget invents
+      // data" -- a new budget showed fabricated committed amounts,
+      // confidence figures, 6 line items when the wizard only showed 4,
+      // and named vendors never entered by the user). `lineItems` and
+      // `approvers` are now REAL fields on the budget record, written
+      // from whatever CreateBudgetScreen's wizard actually collected --
+      // defaulting to empty arrays (not a hardcoded demo template) so a
+      // budget created with no line items/approvers honestly has none.
+      const record = { id, spent: 0, status: 'draft', lineItems: [], approvers: [], ...b };
       setState({ budgets: [record, ...state.budgets] });
       toast(`Budget created: ${id}`, 'success');
       return record;
