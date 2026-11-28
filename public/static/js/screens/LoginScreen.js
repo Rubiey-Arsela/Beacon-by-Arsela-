@@ -16,6 +16,19 @@
     const [error, setError] = useState('');
     const [submitting, setSubmitting] = useState(false);
 
+    // 2026-11-28 fix (client report: "4th set of fabricated numbers, on
+    // the login page" — the hero stats panel showed a fixed RM248.0M
+    // planned / 96% on-track / 1,240 approvals routed on every load,
+    // regardless of what's actually in the system — even on a freshly
+    // seeded instance with zero budgets). These are now computed live
+    // from Store, same as every other screen, with an honest zero/dash
+    // state when there's no data yet instead of an invented figure.
+    const loginStats = window.Store.getState();
+    const totalPlanned = loginStats.budgets.reduce((a, b) => a + (b.allocated || 0), 0);
+    const overCount = loginStats.budgets.filter((b) => b.status === 'over').length;
+    const onTrackPct = loginStats.budgets.length ? Math.round(((loginStats.budgets.length - overCount) / loginStats.budgets.length) * 100) : null;
+    const approvalsRouted = loginStats.approvals.length;
+
     const submit = (e) => {
       e.preventDefault();
       if (!email.trim() || !password.trim()) {
@@ -162,7 +175,11 @@
               borderRadius: 16, padding: 20, backdropFilter: 'blur(8px)',
               boxShadow: '0 8px 28px rgba(0,10,25,0.25), inset 0 1px 0 rgba(255,255,255,0.08)',
             }}>
-              {[[fmtMYR(248_000_000, { compact: true }), `Planned ${window.Store.fyLabel(window.Store.today())}`], ['96%', 'On-track budgets'], ['1,240', 'Approvals routed']].map(([v, l]) => (
+              {[
+                [totalPlanned > 0 ? fmtMYR(totalPlanned, { compact: true }) : '—', `Planned ${window.Store.fyLabel(window.Store.today())}`],
+                [onTrackPct != null ? `${onTrackPct}%` : '—', 'On-track budgets'],
+                [approvalsRouted > 0 ? approvalsRouted.toLocaleString('en-AU') : '—', 'Approvals routed'],
+              ].map(([v, l]) => (
                 <div key={l} style={{ borderLeft: l.indexOf('Planned') === 0 ? 'none' : '1px solid rgba(255,255,255,0.12)', paddingLeft: l.indexOf('Planned') === 0 ? 0 : 20 }}>
                   <div style={{ fontSize: 22, fontWeight: 700, color: '#fff', letterSpacing: -0.2 }}>{v}</div>
                   <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.62)', marginTop: 4, fontWeight: 500 }}>{l}</div>

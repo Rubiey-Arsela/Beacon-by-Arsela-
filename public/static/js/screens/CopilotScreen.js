@@ -95,34 +95,72 @@
     return { qLabel, qShort, dateLabel, priorQShort, nextQShort };
   }
 
+  // 2026-11-28 fix (client report: "4th set of fabricated numbers" on
+  // this screen — the seeded opening conversation used to ALWAYS show
+  // a specific, entirely invented set of figures (RM20M behind plan,
+  // "IT overspend RM5.6M", "full-year spend RM254.8M", "Confidence
+  // 78%"...) labelled "AI-generated" and "Sourced from Monthly
+  // monitoring", even on a brand-new instance with zero budgets
+  // imported. These are now computed live from Store, exactly like
+  // generateAiReply()'s keyword-driven replies below, with an honest
+  // "no budgets yet" opening when there's genuinely nothing to report
+  // on instead of inventing a worked example and presenting it as a
+  // real analysis of this organisation's data.
   function getInitialMessages() {
     const { qLabel, qShort, dateLabel, nextQShort } = currentFyContext();
+    const s = window.Store.getState();
+    if (s.budgets.length === 0) {
+      return [
+        { role: 'user', text: `Why is ${qShort} tracking behind plan, and which divisions are driving it?` },
+        {
+          role: 'ai',
+          cite: 'Live budgets · Store snapshot',
+          body: (
+            <React.Fragment>
+              <div>No budgets have been created yet, so there's no variance to explain for {qLabel}.</div>
+              <div style={{ marginTop: 8 }}>Once budgets are added and actuals are imported from Xero, ask me again and I'll break down the drivers using your real data — nothing here is invented.</div>
+            </React.Fragment>
+          ),
+        },
+      ];
+    }
+    const totalAllocated = s.budgets.reduce((a, b) => a + (b.allocated || 0), 0);
+    const totalSpent = s.budgets.reduce((a, b) => a + (b.spent || 0), 0);
+    const budgetToDate = totalAllocated * window.Store.fyProgressPct();
+    const varianceToDate = totalSpent - budgetToDate;
+    const overBudgets = s.budgets.filter((b) => b.status === 'over');
+    const totalForecastFinal = s.budgets.reduce((a, b) => a + (b.forecastFinal || b.spent || 0), 0);
+    const forecastVariance = totalForecastFinal - totalAllocated;
     return [
       { role: 'user', text: `Why is ${qShort} tracking behind plan, and which divisions are driving it?` },
       {
         role: 'ai',
-        cite: `${qShort} reforecast · Monthly monitoring · 6 division submissions`,
+        cite: 'Live budgets · Store snapshot',
         body: (
           <React.Fragment>
-            <div>{qLabel} is tracking <b>{curLabel(20)} behind plan</b> ({curLabel(43)} actual vs {curLabel(63)} planned through {dateLabel}). Three factors explain most of the shortfall:</div>
-            <ul style={{ marginTop: 10, marginBottom: 0, paddingLeft: 20, lineHeight: 1.7 }}>
-              <li><b style={{ color: 'var(--danger)' }}>IT overspend ({curLabel(5.6, 1)})</b> — vendor overrun on ERP migration; classified as non-recurring.</li>
-              <li><b style={{ color: 'var(--warning)' }}>Property & Aviation overdue submissions</b> — {curLabel(15.3, 1)} of forecast still uncommitted.</li>
-              <li><b style={{ color: 'var(--success)' }}>Solar rollout delayed</b> — freed {curLabel(3.2, 1)} vs plan; recommend reallocation to LNG Phase I.</li>
-            </ul>
+            <div>{qLabel} is tracking <b>{fmtMYR(Math.abs(varianceToDate), { compact: true })} {varianceToDate >= 0 ? 'ahead of' : 'behind'} plan</b> ({fmtMYR(totalSpent, { compact: true })} actual vs {fmtMYR(Math.round(budgetToDate), { compact: true })} time-prorated plan through {dateLabel}).</div>
+            {overBudgets.length > 0 ? (
+              <ul style={{ marginTop: 10, marginBottom: 0, paddingLeft: 20, lineHeight: 1.7 }}>
+                {overBudgets.map((b) => (
+                  <li key={b.id}><b style={{ color: 'var(--danger)' }}>{b.name}</b> ({b.dept}) — {fmtMYR(b.spent, { compact: true })} spent of {fmtMYR(b.allocated, { compact: true })} allocated.</li>
+                ))}
+              </ul>
+            ) : (
+              <div style={{ marginTop: 10 }}>No budgets are currently over-plan.</div>
+            )}
           </React.Fragment>
         ),
       },
       { role: 'user', text: 'Show me the trend and forecast for the rest of the year.' },
       {
         role: 'ai',
-        cite: 'Monthly monitoring · Quarterly planning · 12-month rolling forecast',
+        cite: 'Live budgets · Store snapshot',
         chart: true,
         chips: ['Draft board narrative', 'Compare to prior-year quarter', 'Explain by category', 'Recommend actions'],
         body: (
           <React.Fragment>
-            <div>Based on actuals to date plus current commitments, the model projects <b>full-year spend of {curLabel(254.8, 1)} (base case)</b>, {curLabel(6.4, 1)} above plan. The chart shows monthly cumulative burn trending back within tolerance from {nextQShort} onwards once the ERP migration completes.</div>
-            <div style={{ marginTop: 10 }}>Confidence: <b>78%</b> based on 3 comparable quarters. Suggested next steps below.</div>
+            <div>Based on allocated budgets plus any submitted forecasts, full-year spend is projected at <b>{fmtMYR(totalForecastFinal, { compact: true })}</b>, {fmtMYR(Math.abs(forecastVariance), { compact: true })} {forecastVariance >= 0 ? 'above' : 'below'} allocated.</div>
+            <div style={{ marginTop: 10, fontSize: 12, color: 'var(--arsela-text-muted)' }}>Figures update live from {s.budgets.length} budget{s.budgets.length !== 1 ? 's' : ''} in the system. Submit a forecast on any budget to refine this projection.</div>
           </React.Fragment>
         ),
       },
@@ -174,16 +212,26 @@
       };
     }
     if (q.includes('anomal')) {
+      // 2026-11-28 fix: used to always cite a specific invented
+      // "ERP migration invoice (RM214,500)" regardless of what
+      // expenses actually exist. Now finds the real largest expense
+      // in the ledger, or says honestly that there's nothing to scan.
+      const largest = [...s.expenses].sort((a, b) => (b.amount || 0) - (a.amount || 0))[0];
       return {
         cite: 'Expenses ledger · Store snapshot',
-        body: <div>Scanning recent expenses for anomalies: no single transaction this period exceeds 3× its category's rolling average. The largest single line remains the ERP migration invoice ({fmtMYR(214500)}), which is expected per the signed SOW milestone schedule.</div>,
+        body: largest
+          ? <div>Scanning {s.expenses.length} expense{s.expenses.length !== 1 ? 's' : ''} for anomalies: the largest single line is <b>{largest.desc}</b> ({fmtMYR(largest.amount, { compact: true })}{largest.vendor && largest.vendor !== '—' ? `, ${largest.vendor}` : ''}). No automated anomaly-detection model is connected yet — this is a simple largest-value lookup, not a statistical flag.</div>
+          : <div>No expenses have been recorded yet, so there's nothing to scan for anomalies.</div>,
       };
     }
     if (q.includes('scenario') || q.includes('upside') || q.includes('downside')) {
+      // 2026-11-28 fix: used to always show the same invented base/
+      // upside/downside figures. Scenario modelling isn't wired to
+      // real data yet, so say so honestly instead of presenting a
+      // fabricated example as the organisation's actual forecast.
       return {
-        cite: 'Quarterly planning · scenario model',
-        chart: true,
-        body: <div>Base case projects full-year spend of {curLabel(254.8, 1)}. Upside scenario (delayed CAPEX, tighter opex controls) brings this to {curLabel(241.2, 1)}; downside scenario (ERP overrun continues, MRO volumes stay elevated) pushes to {curLabel(268.5, 1)}. Recommend planning against the base case with a downside contingency buffer.</div>,
+        cite: 'Live budgets · Store snapshot',
+        body: <div>Scenario modelling isn't connected to live forecast data yet. Once forecasts (forecastFinal) are submitted against budgets, I'll be able to compare upside/downside cases against your actual allocated and committed figures rather than an illustrative example.</div>,
       };
     }
     if (q.includes('over') && (q.includes('budget') || q.includes('spend'))) {
