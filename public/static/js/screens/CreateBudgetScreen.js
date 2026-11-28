@@ -71,8 +71,16 @@
     const [dept, setDept] = useState(DEPTS[0]);
     const [type, setType] = useState(TYPES[0]);
     const [total, setTotal] = useState('5400000');
-    const [startDate, setStartDate] = useState('2027-01-01');
-    const [endDate, setEndDate] = useState('2027-12-31');
+    // 2026-11-28 fix (part of fix-fy-dates): these defaulted to a
+    // hardcoded calendar year ('2027-01-01'/'2027-12-31') regardless of
+    // today's actual date or Arsela's real fiscal year (1 July start —
+    // see FY_START_MONTH in store.js), so a budget created today would
+    // silently default to the wrong FY. Now derived from the current
+    // fiscal year's real start/end dates via Store's fyStartDate()/
+    // fyEndDate(), formatted as the YYYY-MM-DD the date inputs need.
+    const toISODate = (d) => d.toISOString().slice(0, 10);
+    const [startDate, setStartDate] = useState(() => toISODate(window.Store.fyStartDate(window.Store.today())));
+    const [endDate, setEndDate] = useState(() => toISODate(window.Store.fyEndDate(window.Store.today())));
     const [split, setSplit] = useState('Even split');
     const [lineCats, setLineCats] = useState([
       { c: 'Civil works & foundation', pct: 0.39 },
