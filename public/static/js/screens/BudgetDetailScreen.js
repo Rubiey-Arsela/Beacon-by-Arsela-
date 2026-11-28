@@ -80,8 +80,16 @@
           </ArsField></div>
         </div>
         <div style={{ display: 'flex', gap: 12 }}>
-          <div style={{ flex: 1 }}><ArsField label={`Allocated (${window.Store.getState().currency})`}><input type="number" value={form.allocated} onChange={set('allocated')} style={arsFieldInputStyle}/></ArsField></div>
-          <div style={{ flex: 1 }}><ArsField label={`Spent (${window.Store.getState().currency})`}><input type="number" value={form.spent} onChange={set('spent')} style={arsFieldInputStyle}/></ArsField></div>
+          {/* 2026-11-28 fix (client report: field labeled "Total budget
+              (AUD)" but typing 250,000 produced a number run through
+              the MYR-to-AUD rate as if input were MYR) -- every amount
+              in this app is STORED in MYR (the base unit; see store.js
+              CURRENCY_CONFIG), converted for DISPLAY only via fmtMYR.
+              Raw number inputs must always say what unit they actually
+              write to the store, not the live display-currency
+              switcher, or the two drift apart exactly like this. */}
+          <div style={{ flex: 1 }}><ArsField label="Allocated (MYR)"><input type="number" value={form.allocated} onChange={set('allocated')} style={arsFieldInputStyle}/></ArsField></div>
+          <div style={{ flex: 1 }}><ArsField label="Spent (MYR)"><input type="number" value={form.spent} onChange={set('spent')} style={arsFieldInputStyle}/></ArsField></div>
         </div>
       </ArsModal>
     );
@@ -108,9 +116,10 @@
         <ArsField label="Category name"><input value={form.cat} onChange={set('cat')} style={arsFieldInputStyle} placeholder="e.g. Site security"/></ArsField>
         <ArsField label="Vendor"><input value={form.vendor} onChange={set('vendor')} style={arsFieldInputStyle} placeholder="e.g. Internal"/></ArsField>
         <div style={{ display: 'flex', gap: 12 }}>
-          <div style={{ flex: 1 }}><ArsField label={`Planned (${window.Store.getState().currency})`}><input type="number" value={form.planned} onChange={set('planned')} style={arsFieldInputStyle}/></ArsField></div>
-          <div style={{ flex: 1 }}><ArsField label={`Committed (${window.Store.getState().currency})`}><input type="number" value={form.committed} onChange={set('committed')} style={arsFieldInputStyle}/></ArsField></div>
-          <div style={{ flex: 1 }}><ArsField label={`Actual (${window.Store.getState().currency})`}><input type="number" value={form.actual} onChange={set('actual')} style={arsFieldInputStyle}/></ArsField></div>
+          {/* 2026-11-28 fix -- same MYR-is-the-stored-unit rule as above. */}
+          <div style={{ flex: 1 }}><ArsField label="Planned (MYR)"><input type="number" value={form.planned} onChange={set('planned')} style={arsFieldInputStyle}/></ArsField></div>
+          <div style={{ flex: 1 }}><ArsField label="Committed (MYR)"><input type="number" value={form.committed} onChange={set('committed')} style={arsFieldInputStyle}/></ArsField></div>
+          <div style={{ flex: 1 }}><ArsField label="Actual (MYR)"><input type="number" value={form.actual} onChange={set('actual')} style={arsFieldInputStyle}/></ArsField></div>
         </div>
       </ArsModal>
     );

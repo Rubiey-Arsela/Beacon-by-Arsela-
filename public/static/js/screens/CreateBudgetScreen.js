@@ -161,7 +161,19 @@
                       </select>
                     </div>
                     <div>
-                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--arsela-navy)' }}>Total budget ({window.Store.getState().currency})</div>
+                      {/* 2026-11-28 fix (client report: field labeled
+                          "Total budget (AUD)" but typing 250,000
+                          produced A$81.3K -- run through the MYR->AUD
+                          rate as if the typed figure were MYR). Every
+                          amount in this app is STORED in MYR, the base
+                          unit (see store.js CURRENCY_CONFIG); the
+                          display-currency switcher must never relabel
+                          a raw input field or a figure gets silently
+                          reinterpreted as a different currency on
+                          save. This input always writes MYR, so it is
+                          always labelled MYR regardless of the
+                          currency switcher. */}
+                      <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--arsela-navy)' }}>Total budget (MYR)</div>
                       <input value={total} onChange={(e) => setTotal(e.target.value.replace(/[^0-9]/g, ''))} style={{
                         width: '100%', height: 40, borderRadius: 8, border: '1px solid var(--arsela-border-strong)', padding: '0 12px', fontSize: 13, fontFamily: 'inherit', color: 'var(--arsela-navy)', boxSizing: 'border-box',
                       }}/>

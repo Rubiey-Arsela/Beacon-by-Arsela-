@@ -351,7 +351,10 @@
           <ArsField label="Reference">
             <input value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} placeholder="e.g. XERO-BILL-88231" style={arsFieldInputStyle}/>
           </ArsField>
-          <ArsField label={`Amount (${window.Store.getState().currency})`}>
+          {/* 2026-11-28 fix: this input is STORED as MYR (the base
+              unit); it must always say MYR regardless of the
+              display-currency switcher. */}
+          <ArsField label="Amount (MYR)">
             <input type="number" value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="0" style={arsFieldInputStyle}/>
           </ArsField>
           <ArsField label="Date">

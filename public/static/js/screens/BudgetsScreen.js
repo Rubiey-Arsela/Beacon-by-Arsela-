@@ -145,8 +145,12 @@
           </ArsField></div>
         </div>
         <div style={{ display: 'flex', gap: 12 }}>
-          <div style={{ flex: 1 }}><ArsField label={`Allocated (${window.Store.getState().currency})`}><input type="number" value={form.allocated} onChange={set('allocated')} style={arsFieldInputStyle}/></ArsField></div>
-          <div style={{ flex: 1 }}><ArsField label={`Spent (${window.Store.getState().currency})`}><input type="number" value={form.spent} onChange={set('spent')} style={arsFieldInputStyle}/></ArsField></div>
+          {/* 2026-11-28 fix: amounts are STORED in MYR (the base unit);
+              the display-currency switcher must never relabel a raw
+              input field, or typed amounts get silently converted on
+              save as if they were a different currency. */}
+          <div style={{ flex: 1 }}><ArsField label="Allocated (MYR)"><input type="number" value={form.allocated} onChange={set('allocated')} style={arsFieldInputStyle}/></ArsField></div>
+          <div style={{ flex: 1 }}><ArsField label="Spent (MYR)"><input type="number" value={form.spent} onChange={set('spent')} style={arsFieldInputStyle}/></ArsField></div>
         </div>
       </ArsModal>
     );

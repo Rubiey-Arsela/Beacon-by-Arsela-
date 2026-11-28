@@ -110,7 +110,11 @@
       <ArsModal open onClose={onClose} title="New scenario" subtitle="Add a full-year projection scenario"
         footer={<><ArsButton variant="secondary" onClick={onClose}>Cancel</ArsButton><ArsButton onClick={save}>Add scenario</ArsButton></>}>
         <ArsField label="Scenario name"><input value={n} onChange={(e) => setN(e.target.value)} placeholder="e.g. Upside — new terminal" style={arsFieldInputStyle}/></ArsField>
-        <ArsField label={`Full-year value (${window.Store.getState().currency})`}><input type="number" value={v} onChange={(e) => setV(e.target.value)} placeholder="254800000" style={arsFieldInputStyle}/></ArsField>
+        {/* 2026-11-28 fix: amounts are STORED in MYR (the base unit);
+            the display-currency switcher must never relabel a raw
+            input field, or a typed amount gets silently reinterpreted
+            as a different currency on save. */}
+        <ArsField label="Full-year value (MYR)"><input type="number" value={v} onChange={(e) => setV(e.target.value)} placeholder="254800000" style={arsFieldInputStyle}/></ArsField>
         <ArsField label="Description"><input value={d} onChange={(e) => setD(e.target.value)} placeholder="e.g. +2.6% vs plan" style={arsFieldInputStyle}/></ArsField>
         <ArsField label="Tone">
           <select value={c} onChange={(e) => setC(e.target.value)} style={arsFieldInputStyle}>
@@ -187,7 +191,10 @@
     const exportSubmissions = () => {
       exportRowsToCSV(
         `${currentQLabel.toLowerCase().replace(/\s+/g, '-')}-division-submissions`,
-        ['Division', 'Owner', 'Submitted', `Prior Forecast (${window.Store.getState().currency})`, `New Forecast (${window.Store.getState().currency})`, 'Δ %', 'Status'],
+        // 2026-11-28 fix: amounts are STORED in MYR (the base unit);
+        // the display-currency switcher must never relabel a raw
+        // stored-value export column.
+        ['Division', 'Owner', 'Submitted', 'Prior Forecast (MYR)', 'New Forecast (MYR)', 'Δ %', 'Status'],
         submissions.map((r) => [
           r.d, r.o, r.s, r.pf * 1e6, r.nf != null ? r.nf * 1e6 : '', (r.nf != null && r.pf) ? (((r.nf - r.pf) / r.pf) * 100).toFixed(1) : '', r.st,
         ])

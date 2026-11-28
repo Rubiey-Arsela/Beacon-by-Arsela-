@@ -134,7 +134,10 @@
     const exportCloseout = () => {
       exportRowsToCSV(
         `${window.Store.fyLabel(window.Store.today()).toLowerCase().replace(/\s+/g,'-')}-closeout-report`,
-        ['Budget', 'ID', 'Department', `Allocated (${window.Store.getState().currency})`, `Spent (${window.Store.getState().currency})`, `Remaining (${window.Store.getState().currency})`, 'Decision', 'Note'],
+        // 2026-11-28 fix: amounts are STORED in MYR (the base unit);
+        // the display-currency switcher must never relabel a raw export
+        // column of unconverted stored values.
+        ['Budget', 'ID', 'Department', 'Allocated (MYR)', 'Spent (MYR)', 'Remaining (MYR)', 'Decision', 'Note'],
         allRows.map((b) => [b.name, b.id, b.dept, b.allocated, b.spent, b.allocated - b.spent, b.closeoutDecision, b.closeoutNote])
       );
     };
