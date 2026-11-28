@@ -1814,10 +1814,10 @@
                 <IconFile size={20}/>
               </div>
               <div style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--arsela-navy)' }}>{parsing ? 'Reading file\u2026' : `Click to attach ${fileName || 'Xero export'}`}</div>
-              <div style={{ fontSize: 11.5, color: 'var(--arsela-text-muted)', marginTop: 3 }}>CSV, Excel (.xlsx/.xls) or PDF \u2014 {meta.label}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--arsela-text-muted)', marginTop: 3 }}>CSV, Excel (.xlsx/.xls) or PDF {'\u2014'} {meta.label}</div>
             </div>
             <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', marginTop: 8, lineHeight: 1.4 }}>
-              CSV/Excel give the most reliable column detection. PDF works for simple text-based Xero exports \u2014 if columns aren\u2019t detected correctly, try a CSV/Excel export of the same report instead.
+              CSV/Excel give the most reliable column detection. PDF works for simple text-based Xero exports {'\u2014'} if columns aren{'\u2019'}t detected correctly, try a CSV/Excel export of the same report instead.
             </div>
             {error && <div style={{ marginTop: 12, fontSize: 12.5, color: 'var(--arsela-danger)', fontWeight: 600 }}>{error}</div>}
           </>
@@ -1825,7 +1825,7 @@
           <>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
               <div style={{ fontSize: 12.5, color: 'var(--arsela-text-muted)' }}>
-                <b style={{ color: 'var(--arsela-navy)' }}>{fileName}</b> \u2014 {rows.length} row{rows.length === 1 ? '' : 's'} found ({period})
+                <b style={{ color: 'var(--arsela-navy)' }}>{fileName}</b> {'\u2014'} {rows.length} row{rows.length === 1 ? '' : 's'} found ({period})
               </div>
               <div style={{ display: 'flex', gap: 12 }}>
                 <button onClick={() => toggleAll(true)} style={{ border: 'none', background: 'transparent', color: 'var(--arsela-blue)', fontWeight: 700, fontSize: 12, cursor: 'pointer', fontFamily: 'inherit' }}>Select all</button>
@@ -2225,7 +2225,7 @@
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--arsela-navy)' }}>{importedCount} of {reportTypes.length} Xero report types imported</div>
               <div style={{ fontSize: 12.5, color: 'var(--arsela-text-muted)', marginTop: 3, lineHeight: 1.5 }}>
-                No Xero login is stored in ApexFin \u2014 export each report from Xero as a CSV and upload it below. Each upload is kept as a dated snapshot, so you can bring in a fresh month-end pack every reporting cycle without losing prior history.
+                No Xero login is stored in ApexFin {'\u2014'} export each report from Xero as a CSV and upload it below. Each upload is kept as a dated snapshot, so you can bring in a fresh month-end pack every reporting cycle without losing prior history.
               </div>
             </div>
           </div>

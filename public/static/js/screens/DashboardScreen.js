@@ -611,7 +611,13 @@
                   ].filter(Boolean).join(' + ') + ' pending reconciliation'}
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', marginTop: 2 }}>
-                  Actuals imported from {s.budgets[0]?.actualSource || 'Xero'} through {latestActualsThrough || '—'}{latestBR ? ` · bank checked as at ${latestBR.period}` : ''} · figures marked "Live" reflect Xero data as at this date, not real-time.
+                  {/* 2026-11-28 fix: latestBR.period for a Bank Reconciliation
+                      import is already auto-generated as "As at DD Mon YYYY"
+                      (see ASAT_TYPES/defaultPeriodFor in DataImportsScreen.js),
+                      so prefixing another "as at" here produced the visible
+                      "as at As at ..." duplication — strip any existing
+                      leading "As at "/"As of " before adding our own. */}
+                  Actuals imported from {s.budgets[0]?.actualSource || 'Xero'} through {latestActualsThrough || '—'}{latestBR ? ` · bank checked as at ${(latestBR.period || '').trim().replace(/^as\s+(at|of)\s+/i, '')}` : ''} · figures marked "Live" reflect Xero data as at this date, not real-time.
                 </div>
               </div>
               <ArsBadge tone={unreconciledCount === 0 ? 'success' : 'warning'} dot size="sm">{unreconciledCount === 0 ? 'Reconciled' : 'Review needed'}</ArsBadge>

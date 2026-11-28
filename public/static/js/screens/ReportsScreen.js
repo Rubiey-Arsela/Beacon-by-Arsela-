@@ -114,7 +114,15 @@
    *  to every Xero-backed figure, both on-screen and in the PDF. */
   function asAtLabel(rec) {
     if (!rec) return null;
-    const period = rec.period || 'unknown date';
+    // 2026-11-28 fix: for the "as at" report types (Balance Sheet, Trial
+    // Balance, Aged Receivables/Payables, Bank Reconciliation —
+    // ASAT_TYPES in DataImportsScreen.js) the stored `period` label is
+    // ALREADY auto-generated as "As at DD Mon YYYY" (see defaultPeriodFor
+    // there). Prepending another "as at" in front of it produced the
+    // visible "as at As at ..." duplication reported by the user. Strip
+    // any leading "As at "/"As of " the period already carries (same
+    // pattern Store.monthKeyOf uses) before adding our own.
+    const period = (rec.period || 'unknown date').trim().replace(/^as\s+(at|of)\s+/i, '');
     return rec.isExactMonth === false ? `as at ${period} — carried forward` : `as at ${period}`;
   }
   /** Short inline badge-style tone for asAtLabel — 'warning' whenever
@@ -812,7 +820,12 @@
             ['Q3: Are we solvent', 'Total liabilities (AUD)', bsTotals.totalLiabilities],
             ['Q3: Are we solvent', 'Working capital (AUD)', workingCapital],
             ['Q3: Are we solvent', 'Current ratio', currentRatio != null ? currentRatio.toFixed(2) : 'n/a'],
-            ['Q3: Are we solvent', 'Balance Sheet as at', latestBS.period],
+            // 2026-11-28 fix: latestBS.period is already "As at DD Mon
+            // YYYY" (ASAT_TYPES default in DataImportsScreen.js) — this
+            // row's own label already says "as at" via asAtLabel-style
+            // phrasing, so render the period as-is instead of prefixing
+            // another "as at" (which produced "as at As at ...").
+            ['Q3: Are we solvent', 'Balance Sheet period', latestBS.period],
           ] : []),
           // Xero control checks (client ask, 2026-08-26) — Trial Balance,
           // Bank Reconciliation, Bank Summary and ledger activity, the
@@ -925,7 +938,11 @@
       }
       y += 6;
       doc.text(`Q2 — Enough to cover our expenses: ${canCoverExpenses == null ? 'Not answerable — import Bank Summary and Profit & Loss.' : (canCoverExpenses ? 'Yes — covered over the next 13 weeks.' : 'At risk — funding gap projected.')}${fundingGapProjection ? ` Cash today ${fmtAUD(fundingGapProjection.openingCash, { compact: true })} (${asAtLabel(latestBSum)}), projected low point ${fmtAUD(fundingGapProjection.lowPoint, { compact: true })} around ${fundingGapProjection.lowPointDate}${fundingGapProjection.shortfallDate ? `, cash runs short around ${fundingGapProjection.shortfallDate}` : ''}.` : ''}`, 40, y, { maxWidth: pageW - 80 }); y += 26;
-      doc.text(`Q3 — Are we solvent: ${bsTotals ? (realSolvent ? `Yes — solvent. Assets ${fmtAUD(bsTotals.totalAssets, { compact: true })} vs liabilities ${fmtAUD(bsTotals.totalLiabilities, { compact: true })}, current ratio ${currentRatio != null ? currentRatio.toFixed(2) + 'x' : 'n/a'} (Balance Sheet as at ${latestBS.period}).` : `No — liabilities exceed assets. Assets ${fmtAUD(bsTotals.totalAssets, { compact: true })} vs liabilities ${fmtAUD(bsTotals.totalLiabilities, { compact: true })} (Balance Sheet as at ${latestBS.period}).`) : `No Balance Sheet imported — cash-runway proxy only (${solvent ? (withinRunwayThreshold ? 'within comfort threshold' : 'below comfort threshold') : 'at risk'}).`}`, 40, y, { maxWidth: pageW - 80 }); y += 30;
+      // 2026-11-28 fix: latestBS.period is already "As at DD Mon YYYY"
+      // (ASAT_TYPES default in DataImportsScreen.js) — say "Balance Sheet
+      // {period}" rather than prefixing another "as at" (which produced
+      // "as at As at ...").
+      doc.text(`Q3 — Are we solvent: ${bsTotals ? (realSolvent ? `Yes — solvent. Assets ${fmtAUD(bsTotals.totalAssets, { compact: true })} vs liabilities ${fmtAUD(bsTotals.totalLiabilities, { compact: true })}, current ratio ${currentRatio != null ? currentRatio.toFixed(2) + 'x' : 'n/a'} (Balance Sheet ${latestBS.period}).` : `No — liabilities exceed assets. Assets ${fmtAUD(bsTotals.totalAssets, { compact: true })} vs liabilities ${fmtAUD(bsTotals.totalLiabilities, { compact: true })} (Balance Sheet ${latestBS.period}).`) : `No Balance Sheet imported — cash-runway proxy only (${solvent ? (withinRunwayThreshold ? 'within comfort threshold' : 'below comfort threshold') : 'at risk'}).`}`, 40, y, { maxWidth: pageW - 80 }); y += 30;
 
       if (y > 620) { doc.addPage(); y = 50; }
       doc.setFontSize(13); doc.setFont(undefined, 'bold');
