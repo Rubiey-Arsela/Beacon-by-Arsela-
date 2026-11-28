@@ -1,6 +1,6 @@
 /* ============================================================
    Data Imports — central hub for the 8 Xero report types the
-   client asked to bring into ApexFin, plus a register for
+   client asked to bring into Beacon, plus a register for
    "documents outside Xero" (bank statements, loan agreements,
    board resolutions, etc).
 
@@ -2225,7 +2225,7 @@
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, fontWeight: 700, color: 'var(--arsela-navy)' }}>{importedCount} of {reportTypes.length} Xero report types imported</div>
               <div style={{ fontSize: 12.5, color: 'var(--arsela-text-muted)', marginTop: 3, lineHeight: 1.5 }}>
-                No Xero login is stored in ApexFin {'\u2014'} export each report from Xero as a CSV and upload it below. Each upload is kept as a dated snapshot, so you can bring in a fresh month-end pack every reporting cycle without losing prior history.
+                No Xero login is stored in Beacon {'\u2014'} export each report from Xero as a CSV and upload it below. Each upload is kept as a dated snapshot, so you can bring in a fresh month-end pack every reporting cycle without losing prior history.
               </div>
             </div>
           </div>

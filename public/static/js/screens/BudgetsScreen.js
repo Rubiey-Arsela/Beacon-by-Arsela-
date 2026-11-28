@@ -1,5 +1,5 @@
 /* ============================================================
-   ApexFin — Budgets list (wired)
+   Beacon — Budgets list (wired)
    Live data from window.Store; functional search / filters /
    sorting-lite / pagination-lite / row actions / New Budget nav.
    ============================================================ */

@@ -1,5 +1,5 @@
 /* ============================================================
-   ApexFin — minimal hash router
+   Beacon — minimal hash router
    ============================================================ */
 (function () {
   const listeners = new Set();

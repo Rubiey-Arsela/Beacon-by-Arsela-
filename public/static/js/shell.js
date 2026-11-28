@@ -1,5 +1,5 @@
 /* ============================================================
-   ApexFin — interactive AppShell
+   Beacon — interactive AppShell
    Wired version of the design's AppShell.jsx: sidebar navigation
    actually routes, notif bell actually toggles or dismisses, role
    badge/user reflect the live Store, topbar search is functional
@@ -27,21 +27,21 @@
     'Settings': '/settings',
   };
 
-  const ApexFinMark = ({ size = 22 }) => (
+  const BeaconMark = ({ size = 22 }) => (
     <img
       src="/static/img/logo-icon-new.png"
-      alt="ApexFin"
+      alt="Beacon"
       width={size}
       height={size}
-      style={{ width: size, height: size, borderRadius: size * 0.22, display: 'block', flexShrink: 0 }}
+      style={{ width: size, height: 'auto', display: 'block', flexShrink: 0 }}
     />
   );
 
-  const ApexFinWordmark = ({ color = '#fff', subColor = 'rgba(255,255,255,0.55)', onClick }) => (
+  const BeaconWordmark = ({ color = '#fff', subColor = 'rgba(255,255,255,0.55)', onClick }) => (
     <div onClick={onClick} style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: onClick ? 'pointer' : 'default' }}>
-      <ApexFinMark size={26} color={color} />
+      <BeaconMark size={26} color={color} />
       <div>
-        <div style={{ fontSize: 17, fontWeight: 700, color, letterSpacing: -0.2, lineHeight: 1 }}>ApexFin</div>
+        <div style={{ fontSize: 17, fontWeight: 700, color, letterSpacing: -0.2, lineHeight: 1 }}>Beacon</div>
         <div style={{ fontSize: 9.5, fontWeight: 600, color: subColor, letterSpacing: 1.5, marginTop: 3, textTransform: 'uppercase' }}>Budget &amp; Plan</div>
       </div>
     </div>
@@ -178,7 +178,7 @@
           borderRight: '1px solid rgba(0,0,0,0.2)', flexShrink: 0,
         }}>
         <div style={{ padding: '20px 20px 18px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-          <ApexFinWordmark onClick={() => { window.Router.go('/dataimports'); if (onClose) onClose(); }} />
+          <BeaconWordmark onClick={() => { window.Router.go('/dataimports'); if (onClose) onClose(); }} />
           <button className="coplan-sidebar-close" onClick={onClose} aria-label="Close menu" style={{
             width: 30, height: 30, borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)',
             color: '#fff', display: 'none', alignItems: 'center', justifyContent: 'center', cursor: 'pointer',
@@ -558,6 +558,6 @@
   }
 
   Object.assign(window, {
-    ApexFinMark, ApexFinWordmark, ArselaCredit, Sidebar, Topbar, AppFrame, NotifBell, ArsLiveDot, ToastStack, NAV_ROUTES, CurrencySwitcher,
+    BeaconMark, BeaconWordmark, ArselaCredit, Sidebar, Topbar, AppFrame, NotifBell, ArsLiveDot, ToastStack, NAV_ROUTES, CurrencySwitcher,
   });
 })();
