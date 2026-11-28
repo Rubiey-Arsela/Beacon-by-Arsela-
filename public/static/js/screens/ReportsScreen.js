@@ -382,7 +382,14 @@
     const budgetToDate = totalAllocated * fyPct;
     const varianceToDate = totalSpent - budgetToDate;
     const unreconciledBudgets = budgets.filter((b) => !b.reconciled);
-    const latestActualsThrough = budgets.reduce((latest, b) => (b.actualsThrough && (!latest || b.actualsThrough > latest)) ? b.actualsThrough : latest, null);
+    // 2026-11-28 fix ("last import date not reflected correctly"): this
+    // used to reduce `budgets[].actualsThrough`, a field nothing in the
+    // app ever writes to (always null) — every "reconciled through —"
+    // banner/PDF line stayed blank even with real Xero imports on file.
+    // Store.latestXeroImportDate() is the real most-recent `importedAt`
+    // across every imported Xero report type (set by addXeroImport()).
+    const latestActualsThroughRaw = window.Store.latestXeroImportDate ? window.Store.latestXeroImportDate() : null;
+    const latestActualsThrough = latestActualsThroughRaw ? new Date(latestActualsThroughRaw).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
 
     // ---- 2026-08-30 fix: `unreconciledBudgets`/`latestActualsThrough`
     // above are purely INTERNAL-BUDGET-MODULE signals — a client who
@@ -450,8 +457,11 @@
     // "Not applicable" instead of "Not imported" wherever it's shown.
     const isCostCentre = window.Store.isCostCentre ? window.Store.isCostCentre() : false;
     const arApNotApplicableLabel = 'Not applicable (cost centre)';
-    const xeroTypeList = (window.Store.xeroReportTypes ? window.Store.xeroReportTypes() : [])
-      .filter((t) => !(isCostCentre && (t.key === 'agedReceivables' || t.key === 'agedPayables')));
+    // 2026-11-28 fix: now calls the SAME Store.effectiveXeroReportTypes()
+    // helper Data Imports uses, so "X of Y Xero report types imported"
+    // can never show a different Y on this screen than on Data Imports
+    // for the exact same set of completed imports.
+    const xeroTypeList = window.Store.effectiveXeroReportTypes ? window.Store.effectiveXeroReportTypes() : (window.Store.xeroReportTypes ? window.Store.xeroReportTypes() : []);
     const xeroStatus = xeroTypeList.map((t) => ({ ...t, latest: xero(t.key) }));
     // True if ANY Xero-backed figure shown above was carried forward
     // from a prior month rather than being an exact match for the

@@ -428,7 +428,30 @@
     const totalAnnualPlan = s.budgets.reduce((a, b) => a + (b.allocated || 0), 0);
     const activeStatuses = ['active', 'over', 'amendment'];
     const approvedActiveBudgets = s.budgets.filter((b) => activeStatuses.includes(b.status)).reduce((a, b) => a + (b.allocated || 0), 0);
-    const xeroActuals = s.budgets.reduce((a, b) => a + (b.reconciled ? (b.spent || 0) : 0), 0);
+    // ---- 2026-11-28 fix (client report: "Dashboard 'Xero actuals
+    // (reconciled) A$0' vs Reports 'A$39.3K' for the same month — one
+    // calculation, used everywhere"): this used to be 100%
+    // budget-module-sourced with NO fallback at all, so a client who
+    // imports real Xero reports but never creates a Budget entry always
+    // saw a flat A$0 here regardless of what Data Imports held — while
+    // the Director's Report (ReportsScreen.js `xeroActualsBasis`)
+    // already had a hasBudgets-aware fallback to real Xero P&L totals.
+    // This now reuses THE SAME basis-switching rule so the two screens
+    // can never disagree for the same underlying data: when Budgets
+    // module entries exist, actuals = reconciled budget spend (MYR,
+    // fmtMYR); when none exist, actuals = Xero P&L Cost of Sales +
+    // Expense YTD straight from the latest import (AUD, fmtAUD — see
+    // the StatCard below).
+    const hasBudgets = s.budgets.length > 0;
+    const latestPLForActuals = window.Store.latestXeroImport ? window.Store.latestXeroImport('profitAndLoss') : null;
+    const xeroExpenseYTD = latestPLForActuals && latestPLForActuals.totals
+      ? (latestPLForActuals.totals.totalCostOfSalesYTD || 0) + (latestPLForActuals.totals.totalExpenseYTD || 0)
+      : null;
+    const budgetReconciledSpend = s.budgets.reduce((a, b) => a + (b.reconciled ? (b.spent || 0) : 0), 0);
+    const xeroActuals = hasBudgets ? budgetReconciledSpend : (xeroExpenseYTD || 0);
+    const xeroActualsSourceLabel = hasBudgets
+      ? null
+      : (latestPLForActuals ? `Total expenses YTD per Xero P&L (${latestPLForActuals.period})` : 'no actuals imported');
     const totalCommitted = s.budgets.reduce((a, b) => a + (b.committed || 0), 0);
     const actualPlusCommitments = xeroActuals + totalCommitted;
     const burnPct = totalAnnualPlan > 0 ? (xeroActuals / totalAnnualPlan) * 100 : 0;
@@ -442,7 +465,14 @@
     // holds. Client ask: "make sure everything is link and sync
     // correctly."
     const unreconciledBudgetsCount = s.budgets.filter((b) => !b.reconciled).length;
-    const latestActualsThrough = s.budgets.reduce((latest, b) => (b.actualsThrough && (!latest || b.actualsThrough > latest)) ? b.actualsThrough : latest, null);
+    // 2026-11-28 fix ("last import date not reflected correctly"): this
+    // used to reduce `budgets[].actualsThrough`, a field nothing in the
+    // app ever writes to, so it was permanently null and every "through
+    // —" banner here stayed "—" even with real Xero imports on file.
+    // Store.latestXeroImportDate() returns the real most-recent
+    // `importedAt` across every imported Xero report type.
+    const latestActualsThroughRaw = window.Store.latestXeroImportDate ? window.Store.latestXeroImportDate() : null;
+    const latestActualsThrough = latestActualsThroughRaw ? new Date(latestActualsThroughRaw).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : null;
     // 2026-08-30 fix: "Budget-to-Date Variance" below used to be a
     // hardcoded fmtMYR(2_800_000) figure that never reflected any real
     // data — now computed live from the same fyProgressPct-prorated
@@ -635,7 +665,7 @@
             ) : (
               <>
                 <StatCard label={`Total Annual Plan · ${window.Store.fyLabel(FY_REFERENCE_DATE())}`} value={fmtMYR(totalAnnualPlan, { compact: true })} delta="All budgets, any status" deltaTone="blue" sub={`${fmtMYR(approvedActiveBudgets, { compact: true })} in approved active budgets`} icon={<IconWallet size={17}/>} tone="blue" title="Click to view all budgets" onClick={() => window.Router.go('/budgets')}/>
-                <StatCard label="Xero Actuals (Reconciled)" value={fmtMYR(xeroActuals, { compact: true })} delta={`${burnPct.toFixed(1)}% of plan`} deltaTone="teal" sub={latestActualsThrough ? `through ${latestActualsThrough}` : 'no actuals imported'} icon={<IconTrend size={17}/>} tone="teal" title="Click to view budgets by spend" onClick={() => window.Router.go('/budgets?status=active')}/>
+                <StatCard label="Xero Actuals (Reconciled)" value={hasBudgets ? fmtMYR(xeroActuals, { compact: true }) : fmtAUD(xeroActuals, { compact: true })} delta={hasBudgets ? `${burnPct.toFixed(1)}% of plan` : (xeroActualsSourceLabel || 'no actuals imported')} deltaTone="teal" sub={latestActualsThrough ? `through ${latestActualsThrough}` : 'no actuals imported'} icon={<IconTrend size={17}/>} tone="teal" title="Click to view budgets by spend" onClick={() => window.Router.go('/budgets?status=active')}/>
                 <StatCard label="Actual + Commitments" value={fmtMYR(actualPlusCommitments, { compact: true })} delta={`+${fmtMYR(totalCommitted, { compact: true })} committed`} deltaTone="navy" sub="reconciled actuals + open POs" icon={<IconFile size={17}/>} tone="navy" title="Click to view CAPEX & commitments" onClick={() => window.Router.go('/capex')}/>
                 <StatCard label="Budget-to-Date Variance" value={`${varianceToDateNow >= 0 ? '+' : '−'}${fmtMYR(Math.abs(varianceToDateNow), { compact: true })}`} delta={budgetToDateNow > 0 ? `${varianceToDateNow >= 0 ? '▲' : '▼'} ${Math.abs(varianceToDatePct).toFixed(1)}% ${varianceToDateNow >= 0 ? 'over' : 'under'}` : 'no budgets yet'} deltaTone={varianceToDateNow > 0 ? 'warning' : 'success'} sub="reconciled actuals vs time-prorated plan" icon={<IconArrowUp size={17}/>} tone="warn" title="Click to view variance report" onClick={() => window.Router.go('/reports')}/>
               </>

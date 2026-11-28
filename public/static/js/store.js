@@ -836,6 +836,37 @@
     // Config: the 8 report types the client wants to import from Xero,
     // shared by the Data Imports screen and any contextual shortcuts.
     xeroReportTypes() { return XERO_REPORT_TYPES; },
+    /** ---- 2026-11-28 fix: single source of truth for "how many Xero
+     *  report types are actually expected". Data Imports showed
+     *  "11 of 13" (every type) while the Director's Report showed
+     *  "11 of 11" (cost-centre entities never get Aged Receivables/
+     *  Payables, per isCostCentre() below) — the exact same completed
+     *  imports, two different denominators. Both screens must call
+     *  THIS instead of filtering xeroReportTypes() themselves. */
+    effectiveXeroReportTypes() {
+      const costCentre = !!state.isCostCentre;
+      return XERO_REPORT_TYPES.filter((t) => !(costCentre && (t.key === 'agedReceivables' || t.key === 'agedPayables')));
+    },
+    /** ---- 2026-11-28 fix ("amend last import date - its not reflected
+     *  correctly"): Dashboard/Reports/both PDFs all show an "actuals
+     *  reconciled through <date>" banner sourced from
+     *  `budgets[].actualsThrough` — a field NOTHING in the app ever
+     *  writes to, so it was permanently null/"n/a" even once real Xero
+     *  reports had been imported. The only trustworthy "last import"
+     *  date in the whole data model is each snapshot's own
+     *  `importedAt` ISO timestamp (set by addXeroImport() above).
+     *  Returns the most recent `importedAt` across every Xero report
+     *  type on file (an ISO string), or null if nothing has been
+     *  imported yet. Callers format it for display. */
+    latestXeroImportDate() {
+      let latest = null;
+      XERO_REPORT_TYPES.forEach((t) => {
+        (state[t.key] || []).forEach((rec) => {
+          if (rec.importedAt && (!latest || rec.importedAt > latest)) latest = rec.importedAt;
+        });
+      });
+      return latest;
+    },
     /** Generic add — stores a new dated snapshot for the given report
      *  type (newest first). `type` is one of XERO_REPORT_TYPES[].key. */
     addXeroImport(type, record) {

@@ -1945,7 +1945,20 @@
         <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', lineHeight: 1.4 }}>{meta.purpose}</div>
         <div style={{ paddingTop: 10, borderTop: '1px solid var(--arsela-border)' }}>
           {latest ? (
-            <ArsBadge tone="success" size="sm" dot>Last import: {latest.period}</ArsBadge>
+            // 2026-11-28 fix: this used to show `latest.period` (a
+            // free-text REPORT-PERIOD label, e.g. "Current month and
+            // FY-to-date", or for As-At types a string that may already
+            // read "As at DD Mon YYYY") under the label "Last import:",
+            // which is not a date at all for several report types and
+            // is not WHEN the file was actually uploaded for any of
+            // them. `importedAt` is the real ISO timestamp set by
+            // Store.addXeroImport() — that is the honest "last import"
+            // date; the report period is shown as a second line so
+            // that information isn't lost, just correctly labelled.
+            <>
+              <ArsBadge tone="success" size="sm" dot>Last import: {new Date(latest.importedAt).toLocaleDateString('en-AU', { day: '2-digit', month: 'short', year: 'numeric' })}</ArsBadge>
+              <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', marginTop: 6 }}>Period: {latest.period}</div>
+            </>
           ) : (
             <ArsBadge tone="neutral" size="sm">Not yet imported</ArsBadge>
           )}
@@ -2175,7 +2188,13 @@
     const [historyKey, setHistoryKey] = useState(null);
     const [packOpen, setPackOpen] = useState(false);
 
-    const reportTypes = window.Store.xeroReportTypes();
+    // 2026-11-28 fix: was xeroReportTypes() (all 13, incl. Aged
+    // Receivables/Payables even for a cost-centre entity that will
+    // never have them) while the Director's Report used the
+    // cost-centre-aware filtered list — same imports, two different
+    // denominators ("11 of 13" here vs "11 of 11" there). Both screens
+    // now call the same Store helper so the count can never diverge.
+    const reportTypes = window.Store.effectiveXeroReportTypes ? window.Store.effectiveXeroReportTypes() : window.Store.xeroReportTypes();
     const importedCount = reportTypes.filter((t) => window.Store.latestXeroImport(t.key)).length;
 
     return (
