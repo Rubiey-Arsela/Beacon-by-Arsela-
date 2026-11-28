@@ -467,6 +467,28 @@
     }), [expenses, tab, q]);
 
     const submittedThisMonth = expenses.reduce((sum, e) => sum + e.amount, 0);
+
+    // 2026-11-28 fix (client report: "Top vendors · MTD" card listed
+    // fake companies — ProConst Sdn Bhd, SolarVest Holdings, Amazon Web
+    // Services, Vertiv Malaysia — that were never actually entered as
+    // expenses). Computed from real s.expenses grouped by vendor instead,
+    // using this calendar month's records only (matching the "MTD" label)
+    // with an honest empty state when nothing has been logged yet.
+    const topVendors = useMemo(() => {
+      const now = window.Store.today();
+      const thisMonth = expenses.filter((e) => {
+        const d = e.when ? new Date(e.when) : null;
+        return d && !isNaN(d.getTime()) && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
+      });
+      const byVendor = {};
+      thisMonth.forEach((e) => {
+        const key = (e.vendor || 'Unspecified').trim() || 'Unspecified';
+        byVendor[key] = (byVendor[key] || 0) + (e.amount || 0);
+      });
+      const sorted = Object.entries(byVendor).sort((a, b) => b[1] - a[1]).slice(0, 4);
+      const max = sorted.length ? sorted[0][1] : 0;
+      return sorted.map(([n, v]) => [n, v, max ? Math.round((v / max) * 100) : 0]);
+    }, [expenses]);
     const pendingSum = expenses.filter((e) => e.status === 'pending').reduce((sum, e) => sum + e.amount, 0);
     const approvedSum = expenses.filter((e) => e.status === 'approved').reduce((sum, e) => sum + e.amount, 0);
 
@@ -790,22 +812,21 @@
 
               <ArsCard>
                 <ArsSectionHeader title="Top vendors · MTD"/>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {[
-                    ['ProConst Sdn Bhd', 892000, 92],
-                    ['SolarVest Holdings', 612500, 63],
-                    ['Amazon Web Services', 480000, 49],
-                    ['Vertiv Malaysia', 428900, 44],
-                  ].map(([n, v, p], i) => (
-                    <div key={i}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
-                        <span style={{ color: 'var(--arsela-navy)', fontWeight: 600 }}>{n}</span>
-                        <span className="arsela-num" style={{ color: 'var(--arsela-navy)', fontWeight: 700 }}>{fmtMYR(v, { compact: true })}</span>
+                {topVendors.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', fontStyle: 'italic' }}>No expenses logged with a vendor this month yet.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    {topVendors.map(([n, v, p], i) => (
+                      <div key={i}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, marginBottom: 4 }}>
+                          <span style={{ color: 'var(--arsela-navy)', fontWeight: 600 }}>{n}</span>
+                          <span className="arsela-num" style={{ color: 'var(--arsela-navy)', fontWeight: 700 }}>{fmtMYR(v, { compact: true })}</span>
+                        </div>
+                        <ArsProgress value={p} tone="blue" height={4}/>
                       </div>
-                      <ArsProgress value={p} tone="blue" height={4}/>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </ArsCard>
             </div>
           </div>
