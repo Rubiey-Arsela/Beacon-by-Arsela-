@@ -41,15 +41,6 @@
     );
   };
 
-  const demoLineItemTemplate = [
-    { cat: 'Civil works & foundation', vendor: 'ProConst Sdn Bhd', share: 0.33, tone: 'blue' },
-    { cat: 'Cranes & handling equipment', vendor: 'Marintek Systems', share: 0.26, tone: 'blue' },
-    { cat: 'IT & operating systems', vendor: 'Digital Arsela', share: 0.15, tone: 'teal' },
-    { cat: 'Consulting & PMO', vendor: 'BCG Malaysia', share: 0.09, tone: 'navy' },
-    { cat: 'Contingency reserve', vendor: '—', share: 0.10, tone: 'warn' },
-    { cat: 'Training & mobilisation', vendor: 'Internal', share: 0.07, tone: 'warn' },
-  ];
-
   const BUDGET_STATUS_OPTIONS = ['draft', 'active', 'amendment', 'over', 'closed', 'archived'];
 
   function EditBudgetDetailModal({ budget, onClose }) {
@@ -155,20 +146,20 @@
       );
     }
 
-    const committedRatio = budget.status === 'draft' ? 0 : 0.7;
-    const committed = Math.round(budget.allocated * committedRatio);
+    // 2026-11-28 fix (client report: "creating a budget invents data" —
+    // this screen used to always merge a hardcoded 6-line demo template
+    // with 4 named fake vendors (ProConst Sdn Bhd, Marintek Systems,
+    // Digital Arsela, BCG Malaysia) scaled to the budget's size, and
+    // derived "Committed" as a flat 70%-of-allocated guess, regardless
+    // of what the user actually entered. Line items and committed spend
+    // now come ONLY from real data: budget.lineItems (set by the Create
+    // Budget wizard) plus any lines added on this screen via "Add line".
+    // A budget with no line items yet shows a real empty state instead
+    // of fabricated rows.
+    const allLineItems = useMemo(() => [...(budget.lineItems || []), ...extraLines], [budget, extraLines]);
+    const committed = allLineItems.reduce((a, l) => a + (l.committed || 0), 0);
     const remaining = Math.max(0, budget.allocated - budget.spent);
     const utilisation = budget.allocated ? Math.round((budget.spent / budget.allocated) * 100) : 0;
-
-    const allLineItems = useMemo(() => {
-      const base = demoLineItemTemplate.map((t) => {
-        const planned = Math.round(budget.allocated * t.share);
-        const actual = Math.round(budget.spent * t.share);
-        const committedLine = Math.round(committed * t.share);
-        return { ...t, planned, committed: committedLine, actual };
-      });
-      return [...base, ...extraLines];
-    }, [budget, extraLines]);
 
     const lineCategories = useMemo(() => ['All', ...Array.from(new Set(allLineItems.map((l) => l.cat)))], [allLineItems]);
     const lineItems = useMemo(() => catFilter === 'All' ? allLineItems : allLineItems.filter((l) => l.cat === catFilter), [allLineItems, catFilter]);
@@ -270,12 +261,24 @@
 
             <ArsCard>
               <div style={{ fontSize: 11, letterSpacing: 1.2, textTransform: 'uppercase', color: 'var(--arsela-text-muted)', fontWeight: 700 }}>Forecast to complete</div>
-              <div className="arsela-num" style={{ fontSize: 28, fontWeight: 700, color: 'var(--arsela-navy)', marginTop: 10, letterSpacing: -0.4 }}>{fmtMYR(Math.round(budget.allocated * 0.96), { compact: true })}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
-                <ArsVariance value={-3.6} invert size="sm"/>
-                <span style={{ fontSize: 12, color: 'var(--arsela-text-muted)' }}>vs allocated</span>
-              </div>
-              <div style={{ marginTop: 10, fontSize: 11.5, color: 'var(--arsela-text-muted)' }}>Confidence <b style={{ color: 'var(--arsela-navy)' }}>82%</b> based on run-rate.</div>
+              {/* 2026-11-28 fix: this used to show allocated*0.96 with a
+                  hardcoded "-3.6%" badge and "Confidence 82%" on every
+                  budget, regardless of whether any real forecast existed.
+                  forecastFinal is only ever set by a real forecasting
+                  workflow (see store.js) — show it when present, and an
+                  honest empty state otherwise, instead of inventing a
+                  number and a confidence figure. */}
+              {budget.forecastFinal != null ? (
+                <>
+                  <div className="arsela-num" style={{ fontSize: 28, fontWeight: 700, color: 'var(--arsela-navy)', marginTop: 10, letterSpacing: -0.4 }}>{fmtMYR(budget.forecastFinal, { compact: true })}</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
+                    <ArsVariance value={budget.allocated ? ((budget.forecastFinal - budget.allocated) / budget.allocated) * 100 : 0} invert size="sm"/>
+                    <span style={{ fontSize: 12, color: 'var(--arsela-text-muted)' }}>vs allocated</span>
+                  </div>
+                </>
+              ) : (
+                <div style={{ marginTop: 10, fontSize: 13, color: 'var(--arsela-text-muted)', lineHeight: 1.5 }}>No forecast submitted for this budget yet.</div>
+              )}
             </ArsCard>
 
             <ArsCard>
@@ -300,13 +303,21 @@
             </ArsCard>
 
             <ArsCard>
+              {/* 2026-11-28 fix: this card used to always show the same
+                  hardcoded 4-person team (Keith Johnson, Aisha Rashid,
+                  Nadia Yeoh + the real budget owner) and a fixed
+                  "Q3 forecast reconciliation due 08 Aug 2026" milestone
+                  on EVERY budget, unrelated to who was actually picked
+                  as an approver when the budget was created. It now
+                  renders budget.owner plus the real budget.approvers
+                  array (set by the Create Budget wizard), and only
+                  shows a milestone when the budget actually has an open
+                  approval record to point to. */}
               <ArsSectionHeader title="Approvers & Team" action={<a style={{ fontSize: 12, color: 'var(--arsela-blue)', fontWeight: 600, cursor: 'pointer' }} onClick={() => window.Router.go('/approvals')}>Manage</a>}/>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 {[
-                  { name: 'Keith Johnson', role: 'Group Finance Lead', tag: 'Final Approver', tone: 'navy' },
-                  { name: 'Aisha Rashid', role: 'CFO Office', tag: 'Reviewer', tone: 'blue' },
-                  { name: budget.owner, role: 'Budget Owner', tag: 'Owner', tone: 'teal' },
-                  { name: 'Nadia Yeoh', role: 'Finance Partner', tag: 'Preparer', tone: 'purple' },
+                  { name: budget.owner, role: budget.dept + ' · Budget Owner', tag: 'Owner', tone: 'teal' },
+                  ...(budget.approvers || []).map((a) => ({ name: a.name, role: a.role || 'Approver', tag: 'Approver', tone: a.tone || 'blue' })),
                 ].map((p, i) => (
                   <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <ArsAvatar name={p.name} size={32} tone={p.tone}/>
@@ -314,18 +325,26 @@
                       <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--arsela-navy)' }}>{p.name}</div>
                       <div style={{ fontSize: 11.5, color: 'var(--arsela-text-muted)' }}>{p.role}</div>
                     </div>
-                    <ArsBadge tone={p.tag === 'Final Approver' ? 'navy' : p.tag === 'Reviewer' ? 'blue' : p.tag === 'Owner' ? 'teal' : 'neutral'} size="sm">{p.tag}</ArsBadge>
+                    <ArsBadge tone={p.tag === 'Owner' ? 'teal' : 'blue'} size="sm">{p.tag}</ArsBadge>
                   </div>
                 ))}
+                {(!budget.approvers || budget.approvers.length === 0) && (
+                  <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', fontStyle: 'italic' }}>No approvers assigned to this budget.</div>
+                )}
               </div>
-              <div style={{ marginTop: 20, padding: 14, background: 'var(--arsela-blue-50)', borderRadius: 8, border: '1px solid #D6E1FF' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--arsela-blue)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4 }}>
-                  <IconClock size={14}/> Next milestone
-                </div>
-                <div style={{ fontSize: 13, color: 'var(--arsela-navy)', marginTop: 6, lineHeight: 1.4 }}>
-                  Q3 forecast reconciliation due <b>08 Aug 2026</b>
-                </div>
-              </div>
+              {(() => {
+                const approval = s.approvals.find((a) => a.budgetId === budget.id && a.status === 'pending');
+                return approval ? (
+                  <div style={{ marginTop: 20, padding: 14, background: 'var(--arsela-blue-50)', borderRadius: 8, border: '1px solid #D6E1FF' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--arsela-blue)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.4 }}>
+                      <IconClock size={14}/> Pending approval
+                    </div>
+                    <div style={{ fontSize: 13, color: 'var(--arsela-navy)', marginTop: 6, lineHeight: 1.4 }}>
+                      Awaiting <b>{approval.currentApprover || 'approver'}</b> · submitted {approval.when || 'recently'}
+                    </div>
+                  </div>
+                ) : null;
+              })()}
             </ArsCard>
           </div>
 
