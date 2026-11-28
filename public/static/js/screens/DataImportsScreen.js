@@ -310,9 +310,25 @@
         // this to show "current assets not broken out in this export"
         // rather than silently trusting a possibly-wrong default split.
         const hasCurrentSplit = rows.some((r) => r.currentBucket);
+        // 2026-11-28 fix (client report: "dangerous unconditional
+        // 'Insolvent' claim from a partial balance-sheet import" — a
+        // Balance Sheet export that's missing rows (e.g. the user only
+        // pasted the Liabilities section, or a sheet got truncated
+        // during copy/paste) still produced *some* totalAssets/
+        // totalLiabilities numbers, and the app asserted "Insolvent —
+        // liabilities exceed assets" as if that were a confirmed fact.
+        // A genuine, complete Balance Sheet always satisfies the
+        // accounting identity Assets = Liabilities + Equity; isBalanced
+        // checks that (within a small tolerance for rounding) so a
+        // partial/malformed import can be flagged as unreliable BEFORE
+        // any solvency claim is made from it, instead of presenting a
+        // guess as a director-facing fact.
+        const balanceCheckDiff = totalAssets - totalLiabilities - totalEquity;
+        const isBalanced = rows.length > 0 && Math.abs(balanceCheckDiff) <= Math.max(1, Math.abs(totalAssets) * 0.01);
         return {
           totalAssets, totalLiabilities, totalEquity,
           currentAssets, currentLiabilities, nonCurrentAssets, nonCurrentLiabilities, hasCurrentSplit,
+          isBalanced, balanceCheckDiff,
           // Item 4 fix: Working Capital = Current Assets \u2212 Current
           // Liabilities (the client's explicit required formula), not
           // Total Assets \u2212 Total Liabilities (which is mathematically

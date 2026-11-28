@@ -711,11 +711,27 @@
                 </div>
                 <div onClick={() => window.Router.go('/dataimports')} style={{ cursor: 'pointer', border: '1px solid var(--arsela-border)', borderRadius: 10, padding: 14 }} title="Click to import or review the Balance Sheet">
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--arsela-text-muted)', textTransform: 'uppercase', letterSpacing: 0.4 }}>Solvency</div>
+                  {/* 2026-11-28 fix (client report: "dangerous unconditional
+                      'Insolvent' claim from a partial balance-sheet import")
+                      -- a Balance Sheet export missing rows (e.g. only the
+                      Liabilities section was pasted in) still produced SOME
+                      totals, and this tile asserted "Insolvent" as fact. A
+                      complete Balance Sheet always satisfies Assets =
+                      Liabilities + Equity; bsTotals.isBalanced checks that,
+                      so an import that fails it is flagged as unreliable
+                      instead of a solvency claim being made from it. */}
                   {bsTotals ? (
-                    <>
-                      <div style={{ fontSize: 15, fontWeight: 700, color: bsTotals.totalAssets >= bsTotals.totalLiabilities ? 'var(--success)' : 'var(--danger)', marginTop: 6 }}>{bsTotals.totalAssets >= bsTotals.totalLiabilities ? 'Solvent' : 'Insolvent'}</div>
-                      <div style={{ fontSize: 10.5, color: 'var(--arsela-text-muted)', marginTop: 4 }}>{latestBS.period}</div>
-                    </>
+                    bsTotals.isBalanced ? (
+                      <>
+                        <div style={{ fontSize: 15, fontWeight: 700, color: bsTotals.totalAssets >= bsTotals.totalLiabilities ? 'var(--success)' : 'var(--danger)', marginTop: 6 }}>{bsTotals.totalAssets >= bsTotals.totalLiabilities ? 'Solvent' : 'Insolvent'}</div>
+                        <div style={{ fontSize: 10.5, color: 'var(--arsela-text-muted)', marginTop: 4 }}>{latestBS.period}</div>
+                      </>
+                    ) : (
+                      <>
+                        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--warning)', marginTop: 6 }}>Import incomplete</div>
+                        <div style={{ fontSize: 10.5, color: 'var(--arsela-text-muted)', marginTop: 4 }}>Assets ≠ Liabilities + Equity — re-check the Balance Sheet export</div>
+                      </>
+                    )
                   ) : <div style={{ marginTop: 6 }}><ArsBadge tone="neutral" size="sm">Not imported</ArsBadge></div>}
                 </div>
                 <div onClick={() => window.Router.go('/dataimports')} style={{ cursor: 'pointer', border: '1px solid var(--arsela-border)', borderRadius: 10, padding: 14 }} title="Click to import or review the Trial Balance">

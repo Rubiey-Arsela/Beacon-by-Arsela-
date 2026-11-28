@@ -800,7 +800,13 @@
             ['Q2: Enough to cover expenses', 'Cash on hand source', cashOnHandSource],
             ['Q2: Enough to cover expenses', 'Months of burn covered', coverageMonths != null ? coverageMonths.toFixed(1) : 'n/a'],
           ] : []),
-          ['Q3: Are we solvent', 'Status', bsTotals ? (realSolvent ? 'Solvent' : 'Insolvent — liabilities exceed assets') : `Proxy only (cash runway) — ${solvent ? 'within/below threshold, no Balance Sheet imported' : 'at risk'}`],
+          // 2026-11-28 fix (client report: "dangerous unconditional
+          // 'Insolvent' claim from a partial balance-sheet import") —
+          // only assert Solvent/Insolvent when the imported Balance
+          // Sheet actually balances (Assets = Liabilities + Equity);
+          // otherwise flag the import as unreliable instead of stating
+          // a solvency conclusion from incomplete/malformed data.
+          ['Q3: Are we solvent', 'Status', bsTotals ? (bsTotals.isBalanced ? (realSolvent ? 'Solvent' : 'Insolvent — liabilities exceed assets') : 'Balance Sheet import incomplete — Assets ≠ Liabilities + Equity, re-check the export') : `Proxy only (cash runway) — ${solvent ? 'within/below threshold, no Balance Sheet imported' : 'at risk'}`],
           ...(bsTotals ? [
             ['Q3: Are we solvent', 'Total assets (AUD)', bsTotals.totalAssets],
             ['Q3: Are we solvent', 'Total liabilities (AUD)', bsTotals.totalLiabilities],
@@ -1902,21 +1908,38 @@
             {/* Q3 — are we solvent */}
             <div onClick={() => window.Router.go('/dataimports')} style={{ cursor: 'pointer', border: '1px solid var(--arsela-border)', borderRadius: 10, padding: 16 }} title="Click to import or review the Balance Sheet">
               <div style={{ fontSize: 12, fontWeight: 700, color: 'var(--arsela-text-muted)', textTransform: 'uppercase', letterSpacing: 0.4, marginBottom: 4 }}>Are we solvent?</div>
+              {/* 2026-11-28 fix (client report: "dangerous unconditional
+                  'Insolvent' claim from a partial balance-sheet import")
+                  -- only assert Solvent/Insolvent when the imported
+                  Balance Sheet actually balances (bsTotals.isBalanced:
+                  Assets = Liabilities + Equity, within rounding
+                  tolerance). A partial/malformed import (e.g. only the
+                  Liabilities section pasted in) is flagged as unreliable
+                  instead of a solvency verdict being asserted from it. */}
               {bsTotals ? (
-                <>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: realSolvent ? 'var(--success)' : 'var(--danger)', marginTop: 6 }}>
-                    {realSolvent ? 'Solvent' : 'Insolvent — liabilities exceed assets'}
+                bsTotals.isBalanced ? (
+                  <>
+                    <div style={{ fontSize: 18, fontWeight: 700, color: realSolvent ? 'var(--success)' : 'var(--danger)', marginTop: 6 }}>
+                      {realSolvent ? 'Solvent' : 'Insolvent — liabilities exceed assets'}
+                    </div>
+                    <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Total assets</span><span className="arsela-num" style={{ fontWeight: 700, color: 'var(--arsela-navy)' }}>{fmtAUD(bsTotals.totalAssets, { compact: true })}</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Total liabilities</span><span className="arsela-num" style={{ fontWeight: 700, color: 'var(--arsela-navy)' }}>{fmtAUD(bsTotals.totalLiabilities, { compact: true })}</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid var(--arsela-border)' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Working capital</span><span className="arsela-num" style={{ fontWeight: 700, color: workingCapital >= 0 ? 'var(--success)' : 'var(--danger)' }}>{fmtAUD(workingCapital, { compact: true })}</span></div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Current ratio</span><span className="arsela-num" style={{ fontWeight: 700, color: currentRatio >= 1 ? 'var(--success)' : 'var(--danger)' }}>{currentRatio != null ? currentRatio.toFixed(2) + 'x' : '—'}</span></div>
+                    </div>
+                    {/* Item 2 fix: flags carried-forward Balance Sheet
+                        data explicitly instead of just naming the period. */}
+                    <div style={{ fontSize: 10.5, color: asAtTone(latestBS), fontWeight: latestBS.isExactMonth === false ? 700 : 400, marginTop: 8 }}>Balance Sheet {asAtLabel(latestBS)}</div>
+                  </>
+                ) : (
+                  <div style={{ marginTop: 8 }}>
+                    <ArsBadge tone="warning" size="sm">Import incomplete</ArsBadge>
+                    <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', marginTop: 8, lineHeight: 1.5 }}>
+                      This Balance Sheet import doesn't balance (Assets {fmtAUD(bsTotals.totalAssets, { compact: true })} ≠ Liabilities {fmtAUD(bsTotals.totalLiabilities, { compact: true })} + Equity {fmtAUD(bsTotals.totalEquity, { compact: true })}), so a Solvent/Insolvent verdict can't be asserted from it. Re-check the export for missing sections and re-import.
+                    </div>
                   </div>
-                  <div style={{ marginTop: 12, display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Total assets</span><span className="arsela-num" style={{ fontWeight: 700, color: 'var(--arsela-navy)' }}>{fmtAUD(bsTotals.totalAssets, { compact: true })}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Total liabilities</span><span className="arsela-num" style={{ fontWeight: 700, color: 'var(--arsela-navy)' }}>{fmtAUD(bsTotals.totalLiabilities, { compact: true })}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', paddingTop: 6, borderTop: '1px solid var(--arsela-border)' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Working capital</span><span className="arsela-num" style={{ fontWeight: 700, color: workingCapital >= 0 ? 'var(--success)' : 'var(--danger)' }}>{fmtAUD(workingCapital, { compact: true })}</span></div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--arsela-text-muted)' }}>Current ratio</span><span className="arsela-num" style={{ fontWeight: 700, color: currentRatio >= 1 ? 'var(--success)' : 'var(--danger)' }}>{currentRatio != null ? currentRatio.toFixed(2) + 'x' : '—'}</span></div>
-                  </div>
-                  {/* Item 2 fix: flags carried-forward Balance Sheet
-                      data explicitly instead of just naming the period. */}
-                  <div style={{ fontSize: 10.5, color: asAtTone(latestBS), fontWeight: latestBS.isExactMonth === false ? 700 : 400, marginTop: 8 }}>Balance Sheet {asAtLabel(latestBS)}</div>
-                </>
+                )
               ) : (
                 <div style={{ marginTop: 8 }}>
                   <ArsBadge tone={solvent ? 'warning' : 'danger'} size="sm">{solvent ? 'Proxy only — not confirmed' : 'At risk (proxy)'}</ArsBadge>
