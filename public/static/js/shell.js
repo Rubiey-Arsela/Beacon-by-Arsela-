@@ -480,7 +480,7 @@
             </div>
             <div style={{ fontSize: 11, color: 'var(--arsela-text-muted)', whiteSpace: 'nowrap' }}>{identity.title}</div>
           </div>
-          <button onClick={() => { window.Store.logout(); window.Router.go('/login'); }} title="Sign out" style={{
+          <button onClick={() => window.Store.logout()} title="Sign out" style={{
             width: 30, height: 30, borderRadius: 8, border: '1px solid var(--arsela-border)', background: '#fff',
             display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--arsela-text-muted)', flexShrink: 0,
           }}>

@@ -63,13 +63,18 @@
 
   function Root() {
     const [authed, setAuthed] = useState(window.Store.getState().authenticated);
+    const [checking, setChecking] = useState(window.Store.getState().authChecking);
     const [route, setRoute] = useState(window.Router.current());
 
     useEffect(() => {
-      const unsubStore = window.Store.subscribe((s) => setAuthed(s.authenticated));
+      const unsubStore = window.Store.subscribe((s) => { setAuthed(s.authenticated); setChecking(s.authChecking); });
       const unsubRouter = window.Router.subscribe((r) => setRoute(r));
       return () => { unsubStore(); unsubRouter(); };
     }, []);
+
+    if (checking) {
+      return <div className="coplan-splash"><div>Loading Beacon…</div></div>;
+    }
 
     if (!authed) {
       // Any route while unauthenticated resolves to Login.

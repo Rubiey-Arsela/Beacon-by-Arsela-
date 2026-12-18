@@ -119,24 +119,23 @@
   }
 
   /* ----------------------------------------------------------
-     Real company users (client-provided list). Every account
-     shares the demo password "Arsela123". `permissionRole` maps
+     Real company users (client-provided list), used only to start a
+     brand-new database. People sign in with "Sign in with Arsela"
+     (the Arsela App Hub); Beacon has no passwords. `permissionRole` maps
      each real person onto one of the internal nav/permission
      tiers defined in roles.js (executive/finance/approver/
      employee/admin) so sidebar + dashboard widgets stay wired,
      while `title` holds the REAL role label shown in the UI
      (Administrator / Manager / Employee).
      ---------------------------------------------------------- */
-  const DEFAULT_PASSWORD = 'Arsela123';
-
   const seedUsers = [
-    { email: 'admin@arselaresources.com', name: 'Admin Arsela', title: 'Administrator', dept: 'Technology', status: 'Active', permissionRole: 'admin', avatar: 'purple', password: DEFAULT_PASSWORD },
-    { email: 'keithsymondson@arselaresources.com.au', name: 'Keith M Symondson', title: 'Administrator', dept: 'Operational Excellence', status: 'Active', permissionRole: 'admin', avatar: 'navy', password: DEFAULT_PASSWORD },
-    { email: 'keithsymondson@gmail.com', name: 'Keith Symondson', title: 'Employee', dept: '—', status: 'Inactive', permissionRole: 'employee', avatar: 'blue', password: DEFAULT_PASSWORD },
-    { email: 'roni@maidavale.com.my', name: 'Roni', title: 'Manager', dept: '—', status: 'Active', permissionRole: 'finance', avatar: 'teal', password: DEFAULT_PASSWORD },
-    { email: 'rubieysuhaimi@arselaresources.com.au', name: 'Rubiey Suhaimi', title: 'Administrator', dept: 'Management', status: 'Active', permissionRole: 'admin', avatar: 'navy', password: DEFAULT_PASSWORD },
-    { email: 'shammim@maidavale.com.my', name: 'Shammim Azad Kamruzaman', title: 'Manager', dept: 'Strategy', status: 'Active', permissionRole: 'finance', avatar: 'teal', password: DEFAULT_PASSWORD },
-    { email: 'sham@arselaresources.com', name: 'Shamsir', title: 'Manager', dept: 'Strategy', status: 'Active', permissionRole: 'finance', avatar: 'teal', password: DEFAULT_PASSWORD },
+    { email: 'admin@arselaresources.com', name: 'Admin Arsela', title: 'Administrator', dept: 'Technology', status: 'Active', permissionRole: 'admin', avatar: 'purple' },
+    { email: 'keithsymondson@arselaresources.com.au', name: 'Keith M Symondson', title: 'Administrator', dept: 'Operational Excellence', status: 'Active', permissionRole: 'admin', avatar: 'navy' },
+    { email: 'keithsymondson@gmail.com', name: 'Keith Symondson', title: 'Employee', dept: '—', status: 'Inactive', permissionRole: 'employee', avatar: 'blue' },
+    { email: 'roni@maidavale.com.my', name: 'Roni', title: 'Manager', dept: '—', status: 'Active', permissionRole: 'finance', avatar: 'teal' },
+    { email: 'rubieysuhaimi@arselaresources.com.au', name: 'Rubiey Suhaimi', title: 'Administrator', dept: 'Management', status: 'Active', permissionRole: 'admin', avatar: 'navy' },
+    { email: 'shammim@maidavale.com.my', name: 'Shammim Azad Kamruzaman', title: 'Manager', dept: 'Strategy', status: 'Active', permissionRole: 'finance', avatar: 'teal' },
+    { email: 'sham@arselaresources.com', name: 'Shamsir', title: 'Manager', dept: 'Strategy', status: 'Active', permissionRole: 'finance', avatar: 'teal' },
   ];
 
   /* Budget records — IMPORTANT reconciliation semantics (per Arsela's
@@ -390,6 +389,7 @@
 
   const defaultState = {
     authenticated: false,
+    authChecking: true, // true until the server says who is signed in
     currentUserEmail: null,
     role: 'finance',
     notifOpen: false,
@@ -450,10 +450,11 @@
   // which of those two sources supplied the raw data.
   function buildState(persisted) {
     const s = Object.assign({}, defaultState, persisted || {});
-    // Always trust the freshly-deployed seed user directory over anything
-    // that was persisted from an older build (e.g. the previous fictional
-    // seed list) so real company logins always work after a redeploy.
-    s.users = seedUsers;
+    // The user list (Admin > Users) lives in the shared record; the seed
+    // list only starts a brand-new database. Passwords are gone: any left
+    // in an old cached copy are dropped here.
+    const listed = persisted && Array.isArray(persisted.users) && persisted.users.length ? persisted.users : seedUsers;
+    s.users = listed.map(({ password, ...u }) => u);
     // Never persist "open" UI transient state across reloads
     s.notifOpen = false;
     // Migration: the "executive" permission tier was merged into "employee"
@@ -499,6 +500,8 @@
   }
 
   const state = buildState(loadPersisted());
+  // Never trust a signed-in flag from the cache: the server decides (checkSession below).
+  Object.assign(state, { authenticated: false, authChecking: true, currentUserEmail: null });
 
   const listeners = new Set();
 
@@ -518,7 +521,7 @@
   // are), not for who happens to be logged in on any one device.
   // Without this exclusion, one person logging in/out on their laptop
   // would silently log in/out everyone else's browser on next sync.
-  const AUTH_FIELDS = ['authenticated', 'currentUserEmail', 'role', 'toasts', 'notifOpen'];
+  const AUTH_FIELDS = ['authenticated', 'authChecking', 'currentUserEmail', 'role', 'toasts', 'notifOpen'];
   function stripAuthFields(obj) {
     const out = { ...obj };
     AUTH_FIELDS.forEach((k) => { delete out[k]; });
@@ -550,16 +553,22 @@
     pushTimer = setTimeout(() => { pushTimer = null; pushRemoteNow(); }, 500);
   }
   function pushRemoteNow() {
+    // Only a signed-in person can save; the server checks this too.
+    if (!state.authenticated) return;
     try {
       fetch('/api/state', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'beacon' },
         body: JSON.stringify(stripAuthFields(state)),
-      }).catch(() => {});
+      }).then((r) => { if (r.status === 401) sessionEnded(); }).catch(() => {});
     } catch (e) {}
   }
   function pullRemote() {
-    fetch('/api/state').then((r) => r.json()).then(({ data }) => {
+    if (!state.authenticated) return;
+    fetch('/api/state').then((r) => {
+      if (r.status === 401) { sessionEnded(); throw new Error('signed out'); }
+      return r.json();
+    }).then(({ data }) => {
       if (data) {
         // The shared database has a real record — it is authoritative
         // for financial/app DATA (imports, budgets, expenses, etc).
@@ -570,7 +579,7 @@
         // (see AUTH_FIELDS above), refresh the local cache to match,
         // then notify every subscribed screen to re-render with the
         // real data.
-        const authSnapshot = { authenticated: state.authenticated, currentUserEmail: state.currentUserEmail, role: state.role };
+        const authSnapshot = { authenticated: state.authenticated, authChecking: state.authChecking, currentUserEmail: state.currentUserEmail, role: state.role };
         const merged = buildState(data);
         Object.assign(state, merged, authSnapshot);
         try {
@@ -586,6 +595,35 @@
         pushRemoteNow();
       }
     }).catch(() => {});
+  }
+
+  function clearLocalCopy() {
+    try { localStorage.removeItem(LS_KEY); } catch (e) {}
+  }
+  // The server says the session is over (expired, or the person was
+  // removed/deactivated): drop the local copy and show the sign-in page.
+  function sessionEnded() {
+    if (!state.authenticated) return;
+    clearLocalCopy();
+    Object.assign(state, { authenticated: false, authChecking: false, currentUserEmail: null });
+    emit();
+  }
+  function checkSession() {
+    fetch('/api/auth/me', { headers: { Accept: 'application/json' } })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .then((res) => {
+        if (res && res.user) {
+          Object.assign(state, { authenticated: true, authChecking: false, currentUserEmail: res.user.email, role: res.user.role });
+          emit();
+          pullRemote();
+        } else {
+          // Signed out: don't keep financial data in this browser.
+          clearLocalCopy();
+          Object.assign(state, { authenticated: false, authChecking: false, currentUserEmail: null });
+          emit();
+        }
+      });
   }
 
   function emit() {
@@ -640,27 +678,18 @@
     },
 
     // ---- auth actions ----
-    /** Validate email + password against the real company user directory. */
-    login(email, password) {
-      const user = findUser(email);
-      if (!user) {
-        toast('No account found for that email address', 'danger');
-        return { ok: false, error: 'Account not found. Check your email address.' };
-      }
-      if (user.status === 'Inactive') {
-        toast(`${user.name}'s account is inactive`, 'danger');
-        return { ok: false, error: 'This account is inactive. Contact your administrator.' };
-      }
-      if ((password || '') !== user.password) {
-        toast('Incorrect password', 'danger');
-        return { ok: false, error: 'Incorrect password. Please try again.' };
-      }
-      setState({ authenticated: true, currentUserEmail: user.email, role: user.permissionRole });
-      toast(`Welcome back, ${user.name.split(' ')[0]}`, 'success');
-      return { ok: true, user };
+    /** Sign-in is handled by the Arsela App Hub ("Sign in with Arsela"). */
+    signInWithArsela() {
+      window.location.assign('/api/auth/arsela/start');
     },
+    /** Signs out of Beacon and clears this browser's copy of the data. */
     logout() {
-      setState({ authenticated: false, currentUserEmail: null });
+      const done = () => {
+        clearLocalCopy();
+        window.location.replace('/#/login?signed_out=1');
+        window.location.reload();
+      };
+      fetch('/api/auth/logout', { method: 'POST', headers: { 'X-Requested-With': 'beacon' } }).then(done, done);
     },
     /** Admin-only "view as" preview — changes nav/dashboard tier without changing identity. */
     setRole(role) {
@@ -1355,7 +1384,7 @@
         return null;
       }
       const record = {
-        password: DEFAULT_PASSWORD, status: 'Active', avatar: 'blue', dept: 'Corporate',
+        status: 'Active', avatar: 'blue', dept: 'Corporate',
         permissionRole: 'employee', title: 'Employee', ...u,
       };
       setState({ users: [record, ...state.users] });
@@ -1365,29 +1394,6 @@
     updateUser(email, patch) {
       setState({ users: state.users.map((u) => (u.email === email ? { ...u, ...patch } : u)) });
       toast(`User updated: ${email}`, 'success');
-    },
-    /** Self-service password change for the currently signed-in user. */
-    changePassword(currentPassword, newPassword) {
-      const user = findUser(state.currentUserEmail);
-      if (!user) {
-        toast('You must be signed in to change your password', 'danger');
-        return { ok: false, error: 'Not signed in.' };
-      }
-      if ((currentPassword || '') !== user.password) {
-        toast('Current password is incorrect', 'danger');
-        return { ok: false, error: 'Current password is incorrect.' };
-      }
-      if (!newPassword || newPassword.length < 8) {
-        toast('New password must be at least 8 characters', 'danger');
-        return { ok: false, error: 'New password must be at least 8 characters.' };
-      }
-      if (newPassword === currentPassword) {
-        toast('New password must be different from your current password', 'danger');
-        return { ok: false, error: 'New password must be different from your current password.' };
-      }
-      setState({ users: state.users.map((u) => (u.email === user.email ? { ...u, password: newPassword } : u)) });
-      toast('Password changed successfully', 'success');
-      return { ok: true };
     },
     deleteUser(email) {
       if (email === state.currentUserEmail) {
@@ -1439,9 +1445,7 @@
   };
 
   window.Store = Store;
-  // Kick off the very first pull from the shared central database as
-  // soon as the store module loads (see pullRemote() above for the
-  // full rationale) — fire-and-forget; the app has already rendered
-  // from the local cache by the time this resolves.
-  pullRemote();
+  // Ask the server who is signed in, then pull the shared data (see
+  // pullRemote() above). Until then the page shows a short loading state.
+  checkSession();
 })();

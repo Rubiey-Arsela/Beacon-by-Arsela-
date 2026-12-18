@@ -1,5 +1,17 @@
 # ApexFin — Budget & Plan
 
+## Sign-in: "Sign in with Arsela" only (18 Dec 2026)
+
+Beacon has no passwords. People sign in through the Arsela App Hub (OpenID Connect), which only lets through people allowed to open Beacon. Beacon then checks their email against its own user list (Admin > Users): only Active people on the list get in, with the access level set there.
+
+- The server checks the session on every `/api/state` read and write (`src/auth.ts`). Without a session both return 401.
+- Only Administrators can change the user list. Saves from anyone else keep the list as it is, and an Administrator's save can't remove their own access.
+- User records never store passwords (`migrations/0002_remove_passwords.sql` removes the old ones).
+- Signing out clears the browser's cached copy of the data.
+- Settings on the Pages project: `ARSELA_CLIENT_ID` and `ARSELA_CLIENT_SECRET` (secrets). `ARSELA_ISSUER` defaults to `https://arsela-app-hub.arsela.workers.dev`.
+- The App Hub's Beacon card opens `/api/auth/arsela/start`, so people already signed in there go straight in.
+
+
 A fully interactive corporate budgeting, planning, and financial-oversight web application built from a Genspark Design handoff. Client-side React SPA (no build-time bundler needed for the app code) served from a lightweight Hono backend on Cloudflare Pages.
 
 > **Naming note**: this app was originally built and branded as "Coplanistra", then renamed to **ApexFin** on 2026-08-31 (user request: *"Change the name to ApexFin"*). All user-facing branding (title, login page, sidebar/topbar wordmark, PDF report header/filename, About screen, code comments, and empty-state copy) has been updated. Internal-only identifiers were intentionally left unchanged since they are invisible to users and changing them carries migration/deploy risk with no user-visible benefit: the Cloudflare project name (`coplanistra`, and its `*.coplanistra.pages.dev` domain), the GitHub repo name (`Coplanistra-`), internal `localStorage` key prefixes (`coplanistra_state_v3`, `coplanistra_settings_v2`), and internal CSS class prefixes (`coplan-*`).

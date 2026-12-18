@@ -1,6 +1,6 @@
-/* Login — wired to Store.login() + Router */
+/* Login — "Sign in with Arsela" (Arsela App Hub); Beacon has no passwords */
 (function () {
-  const { useState } = React;
+  const { useState, useEffect } = React;
 
   const ArselaCreditLight = () => (
     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -9,115 +9,76 @@
     </div>
   );
 
+  // Messages for the codes the server adds to #/login?sso_error=… after "Sign in with Arsela".
+  const SSO_ERRORS = {
+    no_account: 'You are signed in to Arsela, but there is no Beacon account for that email yet. Ask a Beacon administrator to add you, then try again.',
+    inactive: 'Your Beacon account is inactive. Ask a Beacon administrator to turn it back on.',
+    no_access: 'Your Arsela account does not have access to Beacon. Ask an Arsela App Hub administrator for access.',
+    expired: 'That sign-in took too long or was already used. Please try again.',
+    not_configured: 'Sign-in is not set up on this copy of Beacon yet. Contact your administrator.',
+    failed: 'Sign-in did not finish. Please try again.',
+  };
+
   function LoginScreen() {
-    const [email, setEmail] = useState('');
-    const [password, setPassword] = useState('');
-    const [showPw, setShowPw] = useState(false);
-    const [error, setError] = useState('');
-    const [submitting, setSubmitting] = useState(false);
+    const [route, setRoute] = useState(window.Router.current());
+    const [starting, setStarting] = useState(false);
+    useEffect(() => window.Router.subscribe(setRoute), []);
+    const code = route.params.sso_error;
+    const error = code ? (SSO_ERRORS[code] || SSO_ERRORS.failed) : '';
+    const signedOut = route.params.signed_out === '1';
 
-    // 2026-11-28 fix (client report: "4th set of fabricated numbers, on
-    // the login page" — the hero stats panel showed a fixed RM248.0M
-    // planned / 96% on-track / 1,240 approvals routed on every load,
-    // regardless of what's actually in the system — even on a freshly
-    // seeded instance with zero budgets). These are now computed live
-    // from Store, same as every other screen, with an honest zero/dash
-    // state when there's no data yet instead of an invented figure.
-    const loginStats = window.Store.getState();
-    const totalPlanned = loginStats.budgets.reduce((a, b) => a + (b.allocated || 0), 0);
-    const overCount = loginStats.budgets.filter((b) => b.status === 'over').length;
-    const onTrackPct = loginStats.budgets.length ? Math.round(((loginStats.budgets.length - overCount) / loginStats.budgets.length) * 100) : null;
-    const approvalsRouted = loginStats.approvals.length;
-
-    const submit = (e) => {
-      e.preventDefault();
-      if (!email.trim() || !password.trim()) {
-        setError('Please enter your email and password.');
-        return;
-      }
-      setSubmitting(true);
-      const result = window.Store.login(email.trim(), password);
-      setSubmitting(false);
-      if (!result.ok) {
-        setError(result.error || 'Sign in failed. Please try again.');
-        return;
-      }
-      setError('');
-      window.Router.go('/dataimports');
+    const start = () => {
+      setStarting(true);
+      window.Store.signInWithArsela();
     };
 
     return (
       <div className="arsela-app coplan-page coplan-login" style={{
         width: '100%', height: '100vh', display: 'flex', overflow: 'hidden', background: '#fff',
       }}>
-        {/* Left: form */}
+        {/* Left: sign-in */}
         <div className="coplan-login-form" style={{
           flex: '0 0 52%', display: 'flex', flexDirection: 'column',
           padding: '48px 72px', background: '#fff', position: 'relative', overflowY: 'auto',
         }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <BeaconWordmark color="var(--arsela-navy)" subColor="var(--arsela-text-muted)" />
-            <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)' }}>
-              New here? <a style={{ color: 'var(--arsela-blue)', fontWeight: 600, textDecoration: 'none', cursor: 'pointer' }} onClick={() => window.Store.toast('Contact your workspace admin to request access', 'info')}>Request access</a>
-            </div>
           </div>
 
-          <form onSubmit={submit} style={{ marginTop: 64, maxWidth: 420 }}>
+          <div style={{ marginTop: 64, maxWidth: 420 }}>
             <div style={{ fontSize: 32, fontWeight: 700, color: 'var(--arsela-navy)', letterSpacing: -0.4, lineHeight: 1.1 }}>Welcome back</div>
             <div style={{ fontSize: 15, color: 'var(--arsela-text-muted)', marginTop: 10, lineHeight: 1.5 }}>
               Sign in to plan budgets, track spend and route approvals across your organisation.
             </div>
 
             <div style={{ marginTop: 28, display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <label style={{ display: 'block' }}>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--arsela-navy)' }}>Email address</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', border: '1px solid var(--arsela-border-strong)', borderRadius: 10, padding: '0 12px', height: 42, transition: 'border-color .15s, box-shadow .15s' }}
-                  onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--arsela-blue)'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(19,67,203,0.10)'; }}
-                  onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--arsela-border-strong)'; e.currentTarget.style.boxShadow = 'none'; }}
-                >
-                  <IconMail size={16} style={{ color: 'var(--arsela-text-subtle)' }}/>
-                  <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 14, fontFamily: 'inherit', color: 'var(--arsela-navy)', minWidth: 0 }}/>
-                </div>
-              </label>
-              <label style={{ display: 'block' }}>
-                <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: 'var(--arsela-navy)' }}>Password</div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, background: '#fff', border: '1px solid var(--arsela-border-strong)', borderRadius: 10, padding: '0 12px', height: 42, transition: 'border-color .15s, box-shadow .15s' }}
-                  onFocus={(e) => { e.currentTarget.style.borderColor = 'var(--arsela-blue)'; e.currentTarget.style.boxShadow = '0 0 0 3px rgba(19,67,203,0.10)'; }}
-                  onBlur={(e) => { e.currentTarget.style.borderColor = 'var(--arsela-border-strong)'; e.currentTarget.style.boxShadow = 'none'; }}
-                >
-                  <IconLock size={16} style={{ color: 'var(--arsela-text-subtle)' }}/>
-                  <input value={password} onChange={(e) => setPassword(e.target.value)} type={showPw ? 'text' : 'password'} style={{ flex: 1, border: 'none', outline: 'none', background: 'transparent', fontSize: 14, fontFamily: 'inherit', color: 'var(--arsela-navy)', minWidth: 0 }}/>
-                  <IconEye size={16} onClick={() => setShowPw((v) => !v)} style={{ color: 'var(--arsela-text-subtle)', cursor: 'pointer' }} />
-                </div>
-              </label>
-
               {error && (
-                <div style={{
+                <div role="alert" style={{
                   fontSize: 12.5, color: 'var(--danger)', fontWeight: 600,
                   background: 'var(--danger-50)', border: '1px solid #F5C2C2',
-                  borderRadius: 8, padding: '9px 12px',
+                  borderRadius: 8, padding: '9px 12px', lineHeight: 1.5,
                 }}>{error}</div>
               )}
+              {signedOut && !error && (
+                <div role="status" style={{
+                  fontSize: 12.5, color: 'var(--arsela-navy)', fontWeight: 600,
+                  background: 'var(--arsela-teal-50)', border: '1px solid rgba(0,168,150,0.18)',
+                  borderRadius: 8, padding: '9px 12px', lineHeight: 1.5,
+                }}>You have signed out of Beacon.</div>
+              )}
 
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--arsela-navy)', cursor: 'pointer' }}>
-                  <input type="checkbox" defaultChecked style={{ width: 15, height: 15, accentColor: 'var(--arsela-blue)' }}/>
-                  Keep me signed in
-                </label>
-                <a style={{ fontSize: 13, color: 'var(--arsela-blue)', fontWeight: 600, textDecoration: 'none', cursor: 'pointer' }} onClick={() => window.Store.toast('Password reset link sent (demo)', 'info')}>Forgot password?</a>
-              </div>
-
-              <ArsButton size="lg" full style={{ marginTop: 8 }} onClick={submit} disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'}</ArsButton>
+              <ArsButton size="lg" full onClick={start} disabled={starting}>{starting ? 'Opening Arsela sign-in…' : 'Sign in with Arsela'}</ArsButton>
 
               <div style={{
-                marginTop: 8, fontSize: 11.5, color: 'var(--arsela-text-subtle)',
+                fontSize: 12, color: 'var(--arsela-text-muted)',
                 background: 'var(--arsela-teal-50)', border: '1px solid rgba(0,168,150,0.18)',
-                borderRadius: 10, padding: '10px 12px', lineHeight: 1.5,
+                borderRadius: 10, padding: '10px 12px', lineHeight: 1.55,
               }}>
-                Sign in with your company email address. Default password: <strong style={{ color: 'var(--arsela-text-muted)' }}>Arsela123</strong>
+                Use your company email through the Arsela App Hub. If you are already signed in there, you go straight in.
+                New to Beacon? Ask a Beacon administrator to add you.
               </div>
             </div>
-          </form>
+          </div>
 
           <div style={{ marginTop: 40, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
             <ArselaCreditLight />
@@ -175,13 +136,9 @@
               borderRadius: 16, padding: 20, backdropFilter: 'blur(8px)',
               boxShadow: '0 8px 28px rgba(0,10,25,0.25), inset 0 1px 0 rgba(255,255,255,0.08)',
             }}>
-              {[
-                [totalPlanned > 0 ? fmtMYR(totalPlanned, { compact: true }) : '—', `Planned ${window.Store.fyLabel(window.Store.today())}`],
-                [onTrackPct != null ? `${onTrackPct}%` : '—', 'On-track budgets'],
-                [approvalsRouted > 0 ? approvalsRouted.toLocaleString('en-AU') : '—', 'Approvals routed'],
-              ].map(([v, l]) => (
-                <div key={l} style={{ borderLeft: l.indexOf('Planned') === 0 ? 'none' : '1px solid rgba(255,255,255,0.12)', paddingLeft: l.indexOf('Planned') === 0 ? 0 : 20 }}>
-                  <div style={{ fontSize: 22, fontWeight: 700, color: '#fff', letterSpacing: -0.2 }}>{v}</div>
+              {[['Budgets', 'Plan and track'], ['Approvals', 'Route and decide'], ['Reports', 'From your Xero data']].map(([v, l], i) => (
+                <div key={l} style={{ borderLeft: i === 0 ? 'none' : '1px solid rgba(255,255,255,0.12)', paddingLeft: i === 0 ? 0 : 20 }}>
+                  <div style={{ fontSize: 20, fontWeight: 700, color: '#fff', letterSpacing: -0.2 }}>{v}</div>
                   <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.62)', marginTop: 4, fontWeight: 500 }}>{l}</div>
                 </div>
               ))}

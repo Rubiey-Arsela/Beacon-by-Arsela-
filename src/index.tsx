@@ -1,40 +1,48 @@
 import { Hono } from 'hono'
 import { serveStatic } from 'hono/cloudflare-workers'
+import { auth, cleanUsers, requireAppHeader, requireUser, type Bindings, type Vars } from './auth'
 
-type Bindings = {
-  DB: D1Database
-}
-
-const app = new Hono<{ Bindings: Bindings }>()
+const app = new Hono<{ Bindings: Bindings; Variables: Vars }>()
 
 app.use('/static/*', serveStatic({ root: './public' }))
 
+// Sign-in ("Sign in with Arsela" through the Arsela App Hub) — see src/auth.ts.
+app.route('/api/auth', auth)
+
 // ----------------------------------------------------------------
-// Central app-state API (Cloudflare D1) — replaces browser-only
-// localStorage as the source of truth so imported Xero data and
-// every other bit of app state is the SAME for every user, on every
-// device/browser, instead of being trapped in whichever single
-// browser happened to click "Import" (root cause of "I imported it
-// but it still says not imported" when checked from a different
-// browser/device). The frontend (store.js) now reads this on load
-// and writes to it on every state change, while ALSO still writing
-// to localStorage as an instant-response cache/offline fallback.
-// One shared row (id=1) — this app has no multi-tenant/per-user
-// state; every signed-in user already saw the same financial data.
-app.get('/api/state', async (c) => {
-  try {
-    const row = await c.env.DB.prepare('SELECT data FROM app_state WHERE id = 1').first<{ data: string }>()
-    if (!row) return c.json({ data: null })
-    return c.json({ data: JSON.parse(row.data) })
-  } catch (e: any) {
-    return c.json({ error: e?.message || 'Failed to load state' }, 500)
-  }
+// Central app-state API (Cloudflare D1): one shared record (id=1) holding
+// Beacon's financial data and its user list, the same for every signed-in
+// person on every device. The page keeps a localStorage copy as a cache.
+//
+// Both routes need a signed-in, Active Beacon user (checked on the server).
+// User records never carry passwords, and only Administrators can change
+// the user list: anyone else's save keeps the list as it is.
+app.use('/api/state', requireAppHeader, requireUser)
+
+app.get('/api/state', (c) => {
+  const data = c.get('data')
+  if (!data) return c.json({ data: null })
+  return c.json({ data: { ...data, users: cleanUsers(data.users) } })
 })
 
 app.put('/api/state', async (c) => {
+  let body: Record<string, any>
   try {
-    const body = await c.req.json()
-    const json = JSON.stringify(body)
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: 'Invalid JSON' }, 400)
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return c.json({ error: 'Invalid state' }, 400)
+  const current = c.get('data')
+  const isAdmin = c.get('user').permissionRole === 'admin'
+  const me = c.get('user').email.toLowerCase()
+  const proposed = isAdmin && Array.isArray(body.users) ? cleanUsers(body.users) : null
+  // An Administrator's save can't remove their own access (that would lock everyone out by mistake).
+  const keepsSelf = proposed?.some((u) => u.email.toLowerCase() === me && u.permissionRole === 'admin' && u.status !== 'Inactive')
+  const users = proposed && keepsSelf ? proposed : cleanUsers(current?.users)
+  const { authenticated: _a, currentUserEmail: _e, role: _r, toasts: _t, notifOpen: _n, authChecking: _c, ...rest } = body
+  const json = JSON.stringify({ ...rest, users })
+  try {
     await c.env.DB.prepare(
       `INSERT INTO app_state (id, data, updated_at) VALUES (1, ?, datetime('now'))
        ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`

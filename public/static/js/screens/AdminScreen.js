@@ -26,7 +26,6 @@
       dept: user?.dept || '',
       permissionRole: user?.permissionRole || 'employee',
       status: user?.status || 'Active',
-      password: '',
     }));
     const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -39,14 +38,12 @@
           name: form.name.trim(), title: form.title, dept: form.dept.trim() || '—',
           permissionRole: form.permissionRole, status: form.status,
         };
-        if (form.password.trim()) patch.password = form.password.trim();
         window.Store.updateUser(user.email, patch);
       } else {
         const rec = window.Store.addUser({
           name: form.name.trim(), email: form.email.trim(), title: form.title,
           dept: form.dept.trim() || '—', permissionRole: form.permissionRole, status: form.status,
           avatar: AVATAR_TONES[Math.floor(Math.random() * AVATAR_TONES.length)],
-          ...(form.password.trim() ? { password: form.password.trim() } : {}),
         });
         if (!rec) return; // duplicate email — Store already toasted the error
       }
@@ -55,10 +52,10 @@
 
     return (
       <ArsModal open onClose={onClose} title={isEdit ? `Edit ${user.name}` : 'Add team member'}
-        subtitle={isEdit ? user.email : 'Creates a real login for Beacon'}
+        subtitle={isEdit ? user.email : 'Gives this person access to Beacon'}
         footer={<><ArsButton variant="secondary" onClick={onClose}>Cancel</ArsButton><ArsButton onClick={save}>{isEdit ? 'Save changes' : 'Add member'}</ArsButton></>}>
         <ArsField label="Full name"><input value={form.name} onChange={set('name')} style={arsFieldInputStyle}/></ArsField>
-        <ArsField label="Email address (used as login ID)" hint={isEdit ? 'Email cannot be changed after account creation' : undefined}>
+        <ArsField label="Company email (the one they sign in to Arsela with)" hint={isEdit ? 'Email cannot be changed after account creation' : undefined}>
           <input value={form.email} onChange={set('email')} disabled={isEdit} type="email" style={{ ...arsFieldInputStyle, ...(isEdit ? { background: '#F1F3F7', color: 'var(--arsela-text-muted)', cursor: 'not-allowed' } : {}) }}/>
         </ArsField>
         <div style={{ display: 'flex', gap: 12 }}>
@@ -82,9 +79,9 @@
             </select>
           </ArsField></div>
         </div>
-        <ArsField label={isEdit ? 'Reset password (optional)' : 'Password'} hint={isEdit ? 'Leave blank to keep the current password' : 'Defaults to Arsela123 if left blank'}>
-          <input value={form.password} onChange={set('password')} type="text" placeholder="Arsela123" style={arsFieldInputStyle}/>
-        </ArsField>
+        <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', lineHeight: 1.5 }}>
+          People sign in with "Sign in with Arsela". They also need access to Beacon in the Arsela App Hub.
+        </div>
       </ArsModal>
     );
   }
@@ -159,7 +156,7 @@
           <div style={{ padding: '16px 20px', borderBottom: '1px solid var(--arsela-border)', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <div>
               <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--arsela-navy)' }}>Members</div>
-              <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', marginTop: 2 }}>Arsela Resources workspace · sign in with email + password</div>
+              <div style={{ fontSize: 12, color: 'var(--arsela-text-muted)', marginTop: 2 }}>Arsela Resources workspace · sign in with Arsela (App Hub)</div>
             </div>
             <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8, background: '#F4F6F8', border: '1px solid var(--arsela-border)', borderRadius: 8, padding: '0 12px', height: 34, width: 220 }}>
               <IconSearch size={14} style={{ color: 'var(--arsela-text-subtle)' }}/>
